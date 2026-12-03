@@ -165,27 +165,7 @@
                     </div>
                 </section>
 
-                <section class="settings-section">
-                    <h2 data-i18n="set.mining.title">Mining Strategy</h2>
-                    <div class="strategy-options">
-                        <label class="strategy-option">
-                            <input type="radio" name="mining_strategy" value="smart_priority" checked />
-                            <div class="strategy-info">
-                                <strong data-i18n="set.mining.smart_priority">Smart Priority</strong>
-                                <small data-i18n="set.mining.smart_desc">Team drops first, General auto-follows</small>
-                            </div>
-                        </label>
-                        <label class="strategy-option">
-                            <input type="radio" name="mining_strategy" value="manual" />
-                            <div class="strategy-info">
-                                <strong data-i18n="set.mining.manual">Manual Mode</strong>
-                                <small data-i18n="set.mining.manual_desc">Manually select campaigns to mine</small>
-                            </div>
-                        </label>
-                    </div>
-                    <p id="manual-strategy-note" class="help-text"></p>
-                </section>
-
+                {% if not cookies_locked %}
                 <section class="settings-section">
                     <h2 data-i18n="set.cookies.title">Kick Cookies</h2>
                     <p class="help-text" data-i18n="set.cookies.help">Paste Netscape cookies.txt content or upload a file (write-only; never exposed back to the browser)</p>
@@ -198,15 +178,7 @@
                     </div>
                     <div id="cookies-save-result" class="verify-result" style="display: none;"></div>
                 </section>
-
-                <section class="settings-section">
-                    <h2 data-i18n="set.general.target_games">Target Games Filter</h2>
-                    <p class="help-text" data-i18n="set.general.target_games_help">Comma-separated game names/slugs (leave blank to farm all active campaigns)</p>
-                    <div class="proxy-row">
-                        <input type="text" id="target-games-input" placeholder="grand theft auto, rust" />
-                        <button id="target-games-save-btn" class="action-button" data-i18n="set.actions.save">Save Settings</button>
-                    </div>
-                </section>
+                {% endif %}
 
                 <section class="settings-section">
                     <h2 data-i18n="set.general.proxy">Proxy Settings</h2>
