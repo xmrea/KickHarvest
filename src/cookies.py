@@ -47,13 +47,28 @@ def _parse_netscape_cookies(path):
         return {}, None
 
 
+def secret_cookies_present():
+    """True when /app/data/cookies.txt already exists (e.g. mounted as a secret file).
+
+    While it exists the Web UI must not render the cookies section and the cookie
+    endpoints must refuse to modify/delete it.
+    """
+    return config.COOKIES_TXT_FILE.is_file()
+
+
 def load_session_token():
-    """Load session_token from cookies.json or cookies.txt.
+    """Load session_token from cookies.txt (preferred) or cookies.json.
 
     Returns:
         dict with "session_token" key, or None if not found.
     """
-    # JSON format (cookies.json)
+    # Netscape txt format (cookies.txt) - secret file / UI upload; source of truth
+    if config.COOKIES_TXT_FILE.exists():
+        _, session_token = _parse_netscape_cookies(config.COOKIES_TXT_FILE)
+        if session_token:
+            return {"session_token": session_token}
+
+    # JSON format (cookies.json, legacy)
     if config.COOKIES_FILE.exists():
         try:
             data = json.loads(config.COOKIES_FILE.read_text())
@@ -62,13 +77,6 @@ def load_session_token():
                 return {"session_token": token}
         except Exception as e:
             logger.warning(f"Failed to parse cookies.json: {e}")
-
-    # Netscape txt format (cookies.txt)
-    txt_file = config.DATA_DIR / "cookies.txt"
-    if txt_file.exists():
-        _, session_token = _parse_netscape_cookies(txt_file)
-        if session_token:
-            return {"session_token": session_token}
 
     return None
 
@@ -79,9 +87,8 @@ def load_cookie_header():
     Returns:
         str like "name1=value1; name2=value2" or None.
     """
-    txt_file = config.DATA_DIR / "cookies.txt"
-    if txt_file.exists():
-        cookies, _ = _parse_netscape_cookies(txt_file)
+    if config.COOKIES_TXT_FILE.exists():
+        cookies, _ = _parse_netscape_cookies(config.COOKIES_TXT_FILE)
         if cookies:
             return "; ".join(f"{k}={v}" for k, v in cookies.items())
     return None
@@ -95,4 +102,4 @@ def get_token_string():
 
 def cookies_exist():
     """Check if any cookies file exists."""
-    return config.COOKIES_FILE.exists() or (config.DATA_DIR / "cookies.txt").exists()
+    return config.COOKIES_FILE.exists() or config.COOKIES_TXT_FILE.exists()
