@@ -178,9 +178,7 @@ class KickClient:
         return None
 
     def is_stream_valid(self, username, expected_category_id=None):
-        """Return (True, None) if stream is live and still matches expected category/TARGET_GAMES."""
-        from src import config
-
+        """Return (True, None) if stream is live and still in the expected category."""
         data = self._request(f"https://kick.com/api/v2/channels/{username}")
         if not isinstance(data, dict):
             return True, None
@@ -189,14 +187,10 @@ class KickClient:
         if not isinstance(ls, dict) or ls.get("is_live") is False:
             return False, "went offline"
 
-        cats = ls.get("categories") or []
-        targets = config.get_target_games()
         if expected_category_id:
-            cat_ok = any(str(c.get("id") or "") == str(expected_category_id) for c in cats)
-            if not cat_ok and not (targets and any(config.matches_target_games(c, targets) for c in cats)):
+            cats = ls.get("categories") or []
+            if not any(str(c.get("id") or "") == str(expected_category_id) for c in cats):
                 return False, "changed category"
-        elif targets and not any(config.matches_target_games(c, targets) for c in cats):
-            return False, "left target game"
 
         return True, None
 
