@@ -5,12 +5,15 @@ services:
     container_name: kickharvest
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3200:3200"
+      # Reachable from outside on port 3200 (like kick-miner-pro).
+      # The web UI has no login: restrict the port with a firewall / reverse proxy,
+      # or change this back to "127.0.0.1:3200:3200" to keep it local-only.
+      - "3200:3200"
     volumes:
       - ./data:/app/data
     environment:
       - TZ=UTC
-      # Comma-separated substring filter for game name/slug (leave empty for all games)
-      - TARGET_GAMES=grand theft auto
+      # Comma-separated substring filter for game name/slug, used by Smart mode (leave empty for all games)
+      # - TARGET_GAMES=grand theft auto
       # - HTTP_PROXY=http://user:pass@host:port
       # - HTTPS_PROXY=http://user:pass@host:port
