@@ -9,21 +9,17 @@ from datetime import datetime, timezone
 from flask import Flask, jsonify, request, render_template, Response
 
 from src.state import state
-from src.farmer import farmer, _classify_campaigns
+from src.farmer import farmer, _claim_needs_account
 from src import config
-from src.cookies import get_token_string, cookies_exist, validate_netscape_cookies
+from src.cookies import get_token_string, cookies_exist, validate_netscape_cookies, secret_cookies_present
 
 SETTINGS_FILE = str(config.DATA_DIR / "settings.json")
 
 DEFAULT_SETTINGS = {
     "language": "en",
     "dark_mode": True,
-    "mining_strategy": "smart_priority",
-    "manual_games": [],
     "proxy": "",
     "auto_claim": True,
-    "target_games": os.environ.get("TARGET_GAMES", ""),
-    "target_campaign_id": "",
     "campaign_queue": [],
 }
 
@@ -77,12 +73,7 @@ def _kick_api(method, path, token, body=None):
 
 def load_settings():
     s = dict(DEFAULT_SETTINGS)
-    if os.path.exists(SETTINGS_FILE):
-        try:
-            with open(SETTINGS_FILE, encoding="utf-8") as f:
-                s.update(json.load(f))
-        except Exception:
-            pass
+    s.update(config.load_runtime_settings())
     return s
 
 
@@ -108,27 +99,6 @@ def save_settings(settings):
     except Exception as e:
         logging.error(f"Failed to save settings: {e}")
         raise
-
-
-def _clean_games(value):
-    """Ordered, unique (case-insensitive), string-only game list."""
-    clean, seen = [], set()
-    for g in (value if isinstance(value, list) else []):
-        if not isinstance(g, str):
-            continue
-        g = g.strip()[:100]
-        if g and g.casefold() not in seen:
-            seen.add(g.casefold())
-            clean.append(g)
-    return clean
-
-
-def _manual_signature(s):
-    """What the farmer cares about for manual mode. The game list only matters in manual mode,
-    so editing the inventory filter while in Smart mode must NOT drop the running stream."""
-    strategy = s.get("mining_strategy")
-    games = tuple(s.get("manual_games") or []) if strategy == "manual" else ()
-    return (strategy, games)
 
 
 # ── Flask App ────────────────────────────────────────────────────
@@ -191,6 +161,7 @@ def create_app():
             farmer_running=running,
             farmer_action=action,
             authenticated=_cookies_exist(),
+            cookies_locked=secret_cookies_present(),
             current_streamer=state.current_streamer or "",
             asset_v=asset_version,
             languages=SUPPORTED_LANGUAGES,
@@ -222,15 +193,9 @@ def create_app():
         else:
             action = "Idle"
             status = "STOPPED"
-        queue = config.get_campaign_queue()
-        current = load_settings()
         return jsonify({
             "authenticated": _cookies_exist(),
-            "target_games": config.get_target_games(),
-            "target_campaign_id": queue[0] if queue else "",
-            "campaign_queue": queue,
-            "mining_strategy": current.get("mining_strategy", "smart_priority"),
-            "manual_games": _clean_games(current.get("manual_games")),
+            "campaign_queue": config.get_campaign_queue(),
             "streamers": state.get_priorities(),
             "farmer": {
                 "status": status,
@@ -372,6 +337,8 @@ def create_app():
 
     @app.route("/api/save_cookies", methods=["POST"])
     def api_save_cookies():
+        if secret_cookies_present():
+            return jsonify({"ok": False, "error_code": "locked"}), 403
         data = request.get_json(force=True)
         content = data.get("content", "{}")
         try:
@@ -491,7 +458,19 @@ def create_app():
             status, resp = _kick_api("POST", "/api/v1/drops/claim", token, {"campaign_id": campaign_id, "reward_id": reward_id})
         except Exception as e:
             return jsonify({"error": str(e)}), 502
-        if status == 200:
+
+        provider = _claim_needs_account(resp)
+        if provider:
+            # Remember it so the auto-claimer stops hammering this reward
+            farmer.block_claim(reward_id, campaign_id, provider)
+            return jsonify({
+                "error": "account not linked",
+                "needs_account": provider,
+                "status": status,
+                "response": resp,
+            }), (status if status >= 400 else 409)
+        if 200 <= status < 300:
+            farmer.unblock_claim(reward_id)
             return jsonify({"ok": True, "response": resp})
         return jsonify({"error": "claim failed", "status": status, "response": resp}), status
 
@@ -553,6 +532,7 @@ def create_app():
 
     @app.route("/api/mine_campaign", methods=["POST"])
     def api_mine_campaign():
+        """'Bunu Kaz': put the campaign at the head of the queue."""
         data = request.get_json(force=True)
         cid = str(data.get("campaign_id") or "").strip()
         current = load_settings()
@@ -562,7 +542,6 @@ def create_app():
         else:
             queue = []
         current["campaign_queue"] = queue
-        current["target_campaign_id"] = queue[0] if queue else ""
         try:
             save_settings(current)
         except Exception as e:
@@ -572,10 +551,11 @@ def create_app():
             state.request_switch()
         elif _cookies_exist():
             run_async(farmer.run())
-        return jsonify({"ok": True, "target_campaign_id": current["target_campaign_id"], "campaign_queue": queue})
+        return jsonify({"ok": True, "campaign_queue": queue})
 
     @app.route("/api/queue", methods=["POST"])
     def api_queue():
+        """'Sıraya Ekle' + reorder/remove/clear."""
         data = request.get_json(force=True)
         action = str(data.get("action") or "").strip().lower()
         cid = str(data.get("campaign_id") or "").strip()
@@ -603,7 +583,6 @@ def create_app():
 
         new_head = queue[0] if queue else ""
         current["campaign_queue"] = queue
-        current["target_campaign_id"] = new_head
         try:
             save_settings(current)
         except Exception as e:
@@ -614,7 +593,7 @@ def create_app():
                 state.request_switch()
             elif new_head and _cookies_exist():
                 run_async(farmer.run())
-        return jsonify({"ok": True, "campaign_queue": queue, "target_campaign_id": new_head})
+        return jsonify({"ok": True, "campaign_queue": queue})
 
     @app.route("/api/settings")
     def api_settings():
@@ -623,27 +602,14 @@ def create_app():
     @app.route("/api/settings", methods=["POST"])
     def api_save_settings_route():
         data = request.get_json(force=True)
-        if not isinstance(data, dict):
-            return jsonify({"error": "Invalid payload"}), 400
         current = load_settings()
-        prev_games = current.get("target_games", "")
-        prev_cid = current.get("target_campaign_id", "")
         prev_queue = list(current.get("campaign_queue") or [])
         prev_proxy = current.get("proxy", "")
-        prev_manual_sig = _manual_signature(current)
         for key in DEFAULT_SETTINGS:
             if key in data:
                 current[key] = data[key]
-        if "campaign_queue" in data and "target_campaign_id" not in data:
-            q = [str(x).strip() for x in (current.get("campaign_queue") or []) if str(x).strip()]
-            current["campaign_queue"] = q
-            current["target_campaign_id"] = q[0] if q else ""
-
-        # Validate strategy and manual game list (ordered, unique, strings only)
-        if current.get("mining_strategy") not in ("smart_priority", "manual"):
-            current["mining_strategy"] = "smart_priority"
-        current["manual_games"] = _clean_games(current.get("manual_games"))
-
+        if "campaign_queue" in data:
+            current["campaign_queue"] = [str(x).strip() for x in (current.get("campaign_queue") or []) if str(x).strip()]
         try:
             save_settings(current)
         except Exception as e:
@@ -651,12 +617,7 @@ def create_app():
         farmer._settings_cache = None
         if current.get("proxy", "") != prev_proxy:
             farmer.client.set_proxy(current.get("proxy") or None)
-        if farmer.is_running and (
-            current.get("target_games", "") != prev_games
-            or current.get("target_campaign_id", "") != prev_cid
-            or list(current.get("campaign_queue") or []) != prev_queue
-            or _manual_signature(current) != prev_manual_sig
-        ):
+        if farmer.is_running and list(current.get("campaign_queue") or []) != prev_queue:
             state.request_switch()
         return jsonify({"ok": True, "settings": current})
 
@@ -689,35 +650,18 @@ def create_app():
                 if ip.is_private or ip.is_loopback or ip.is_link_local:
                     return jsonify({"ok": False, "error_code": "unknown", "detail": "Private/loopback proxy addresses are not allowed"})
             except ValueError:
-                # Not an IP address, check for localhost
                 if parsed.hostname in ('localhost', '127.0.0.1', '::1'):
                     return jsonify({"ok": False, "error_code": "unknown", "detail": "Localhost proxy addresses are not allowed"})
         except Exception:
             return jsonify({"ok": False, "error_code": "unknown", "detail": "Invalid proxy URL"})
 
         try:
-            # Create a proxy handler
-            proxy_handler = urllib.request.ProxyHandler({
-                'http': proxy_url,
-                'https': proxy_url,
-            })
+            proxy_handler = urllib.request.ProxyHandler({'http': proxy_url, 'https': proxy_url})
             opener = urllib.request.build_opener(proxy_handler)
-
-            # Test request to a lightweight endpoint
-            test_url = "https://httpbin.org/ip"
-            req = urllib.request.Request(test_url, headers={
-                'User-Agent': 'KickHarvest/1.0',
-            })
-
-            # Set timeout to 10 seconds
+            req = urllib.request.Request("https://httpbin.org/ip", headers={'User-Agent': 'KickHarvest/1.0'})
             response = opener.open(req, timeout=10)
             result = json.loads(response.read().decode())
-
-            return jsonify({
-                "ok": True,
-                "ip": result.get("origin", "unknown"),
-            })
-
+            return jsonify({"ok": True, "ip": result.get("origin", "unknown")})
         except urllib.error.URLError as e:
             return jsonify({"ok": False, "error_code": "connection", "detail": str(e.reason)})
         except socket.timeout:
@@ -744,10 +688,14 @@ def create_app():
 
     @app.route("/api/cookies", methods=["POST", "DELETE"])
     def api_upload_cookies():
+        # /app/data/cookies.txt exists (secret file) -> read-only: refuse both POST and DELETE
+        if secret_cookies_present():
+            return jsonify({"ok": False, "error_code": "locked"}), 403
+
         if request.method == "DELETE":
             if farmer.is_running:
                 state.request_stop()
-            for p in (config.DATA_DIR / "cookies.txt", config.COOKIES_FILE):
+            for p in (config.COOKIES_TXT_FILE, config.COOKIES_FILE):
                 try:
                     p.unlink(missing_ok=True)
                 except OSError:
@@ -770,8 +718,7 @@ def create_app():
         if not ok:
             return jsonify({"ok": False, "error_code": error_code}), 400
 
-        txt_path = config.DATA_DIR / "cookies.txt"
-        _atomic_write_text(txt_path, content.strip() + "\n", mode=0o600)
+        _atomic_write_text(config.COOKIES_TXT_FILE, content.strip() + "\n", mode=0o600)
         if farmer.is_running:
             state.request_stop()
             import time as _t
