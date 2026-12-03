@@ -20,7 +20,7 @@ async function loadLanguage(lang) {
     }
 }
 
-const state = { lang: 'en', dark_mode: true, proxy: '', mining_strategy: 'smart_priority', campaigns: {}, target_games: [], target_games_raw: '', target_campaign_id: '', campaign_queue: [], profile: null, lastLogCount: 0, lastLogKey: '', lastFilterKey: '', lastChannelsKey: '', lastCampaignsKey: '', lastProfileKey: '' };
+const state = { lang: 'en', dark_mode: true, proxy: '', campaigns: {}, campaign_queue: [], profile: null, lastLogCount: 0, lastLogKey: '', lastFilterKey: '', lastChannelsKey: '', lastCampaignsKey: '', lastProfileKey: '' };
 const t = (key, r = {}) => { let s = i18n[state.lang]?.[key] || i18n.en[key] || key; Object.entries(r).forEach(([k,v]) => s = s.replaceAll(`{${k}}`, v)); return s; };
 
 function applyI18n() {
@@ -131,24 +131,14 @@ async function fetchStatus() {
     try {
         const r = await fetch('/api/status'); if (!r.ok) return;
         const d = await r.json();
-        const prevCid = state.target_campaign_id;
         const prevQueue = (state.campaign_queue || []).join(',');
         const prevCamp = state.farmer?.campaign || '';
-        const prevGames = (state.target_games || []).join(',');
-        state.farmer = d.farmer;  // 保存 farmer 状态
-        state.target_games = d.target_games || [];
-        state.target_campaign_id = d.target_campaign_id || '';
-        state.campaign_queue = d.campaign_queue || (state.target_campaign_id ? [state.target_campaign_id] : []);
+        state.farmer = d.farmer;
+        state.campaign_queue = d.campaign_queue || [];
         renderTargetFilter();
         const queueChanged = prevQueue !== state.campaign_queue.join(',');
-        if (prevCid !== state.target_campaign_id || queueChanged) renderInventory();
-        if (
-            Object.keys(state.campaigns).length &&
-            (prevCid !== state.target_campaign_id ||
-             queueChanged ||
-             prevCamp !== (state.farmer?.campaign || '') ||
-             prevGames !== state.target_games.join(','))
-        ) {
+        if (queueChanged) renderInventory();
+        if (Object.keys(state.campaigns).length && (queueChanged || prevCamp !== (state.farmer?.campaign || ''))) {
             renderProgress();
         }
         const running = d.farmer?.status === 'RUNNING';
@@ -218,29 +208,19 @@ function renderTargetFilter() {
     const pill = document.getElementById('target-games-pill');
     if (!pill) return;
     const queue = state.campaign_queue || [];
-    const headId = queue[0] || state.target_campaign_id || '';
-    const locked = headId ? state.campaigns[headId] : null;
-    const key = `${state.lang}|${queue.join(',')}|${locked?.name || ''}|${(state.target_games || []).join(',')}`;
+    const head = queue[0] ? state.campaigns[queue[0]] : null;
+    const key = `${state.lang}|${queue.join(',')}|${head?.name || ''}`;
     if (key === state.lastFilterKey) return;
     state.lastFilterKey = key;
-
     pill.innerHTML = '';
-    if (queue.length > 0) {
-        pill.style.display = 'inline-flex';
-        const campName = locked ? locked.name : headId;
-        const label = queue.length > 1
-            ? t('main.pill.queue', {count: queue.length, name: campName})
-            : t('main.pill.locked', {name: campName});
-        pill.appendChild(el('span', {}, label));
-        pill.appendChild(makeIconBtn('close', 'pill-clear-btn', t('main.pill.clear_queue'), () => queueAction('clear')));
-        return;
-    }
-    if (!state.target_games || !state.target_games.length) {
-        pill.style.display = 'none';
-        return;
-    }
+    if (!queue.length) { pill.style.display = 'none'; return; }
     pill.style.display = 'inline-flex';
-    pill.textContent = t('main.profile.filter', {games: state.target_games.join(', ')});
+    const campName = head ? head.name : queue[0];
+    const label = queue.length > 1
+        ? t('main.pill.queue', {count: queue.length, name: campName})
+        : t('main.pill.locked', {name: campName});
+    pill.appendChild(el('span', {}, label));
+    pill.appendChild(makeIconBtn('close', 'pill-clear-btn', t('main.pill.clear_queue'), () => queueAction('clear')));
 }
 
 async function selectCampaignToMine(campaignId) {
@@ -253,7 +233,6 @@ async function selectCampaignToMine(campaignId) {
         if (r.ok) {
             const res = await r.json();
             state.campaign_queue = res.campaign_queue || [];
-            state.target_campaign_id = res.target_campaign_id || '';
             renderTargetFilter();
             renderInventory();
             renderProgress();
@@ -272,7 +251,6 @@ async function queueAction(action, campaignId = '', direction = '') {
         if (r.ok) {
             const res = await r.json();
             state.campaign_queue = res.campaign_queue || [];
-            state.target_campaign_id = res.target_campaign_id || '';
             renderTargetFilter();
             renderInventory();
             renderProgress();
@@ -379,9 +357,6 @@ async function fetchSettings() {
         state.lang = d.language || 'en';
         state.dark_mode = d.dark_mode !== false;
         state.proxy = d.proxy || '';
-        state.target_games_raw = d.target_games || '';
-        state.target_campaign_id = d.target_campaign_id || '';
-        state.mining_strategy = d.mining_strategy || 'smart_priority';
         state.auto_claim = d.auto_claim !== false;
         // Apply dark mode
         document.body.classList.toggle('dark-mode', state.dark_mode);
@@ -396,11 +371,6 @@ async function fetchSettings() {
         // Apply proxy input
         const proxyInput = document.getElementById('proxy-input');
         if (proxyInput) proxyInput.value = state.proxy;
-        const tgInput = document.getElementById('target-games-input');
-        if (tgInput) tgInput.value = state.target_games_raw;
-        // Apply mining strategy
-        const strategyRadio = document.querySelector(`input[name="mining_strategy"][value="${state.mining_strategy}"]`);
-        if (strategyRadio) strategyRadio.checked = true;
         // Apply auto-claim
         const autoClaimCheckbox = document.getElementById('auto-claim');
         if (autoClaimCheckbox) autoClaimCheckbox.checked = state.auto_claim;
@@ -423,7 +393,6 @@ async function saveSettings(partial) {
                 lang: d.settings.language || state.lang,
                 dark_mode: d.settings.dark_mode !== false,
                 proxy: d.settings.proxy || '',
-                mining_strategy: d.settings.mining_strategy || 'smart_priority',
                 auto_claim: d.settings.auto_claim !== false,
             });
         }
@@ -474,14 +443,15 @@ const LOG_EXACT_KEYS = [
     ['Loaded browser cookies for direct authentication.', 'log.cookies_loaded'],
     ['Farmer started for category: Auto (Smart Priority)', 'log.farmer_started'],
     ['No active campaigns found. Retrying in 60s...', 'log.no_campaigns'],
-    ['Campaign queue completed — returning to Target Games filter.', 'log.queue_done'],
+    ['Campaign queue completed — returning to Smart Priority.', 'log.queue_done'],
     ['All rewards completed! Nothing to farm.', 'log.all_completed'],
     ['No suitable streamers found. Retrying in 60s...', 'log.no_streamers'],
     ['Farmer stopped.', 'log.farmer_stopped'],
     ['Stop requested.', 'log.stop_requested'],
     ['Failed to get connection token.', 'log.token_fail'],
     ['Warning: Could not get livestream_id, using channel_id as fallback', 'log.livestream_fallback'],
-    ['All rewards claimed for this campaign! Switching to next...', 'log.campaign_done_next'],
+    ['Campaign complete! Switching to next...', 'log.campaign_done_next'],
+    ['Campaign ended. Switching to next...', 'log.campaign_ended'],
     ['✓ Claimed reward successfully!', 'log.claim_ok'],
     ['✗ Claim failed', 'log.claim_fail'],
 ];
@@ -499,6 +469,8 @@ const LOG_PATTERN_KEYS = [
     [/Auto-claiming daily challenge: (.+)\.\.\./, 'log.challenge_claiming', ['name']],
     [/✓ Claimed daily challenge: (.+)!/, 'log.challenge_ok', ['name']],
     [/✗ Daily challenge claim failed: (.+)/, 'log.challenge_fail', ['name']],
+    [/Queued campaign finished\/ended: (.+) — moving on\./, 'log.queue_item_done', ['name']],
+    [/✗ Reward (\S+)\.\.\. needs a linked (\S+) account — not retrying automatically/, 'log.claim_blocked', ['id', 'provider']],
     [/Iteration error: (.+), retrying in 60s\.\.\./, 'log.iter_error', ['err']],
     [/Fatal error: (.+)/, 'log.fatal_error', ['err']],
 ];
@@ -536,23 +508,18 @@ function renderLogs(logs) {
 
 // ==================== Render: Progress ====================
 function renderProgress() {
-    // 1. Locked campaign > 2. Currently farmed campaign > 3. First matching active campaign
+    // 1. Queued head > 2. Currently farmed campaign > 3. First active campaign
     const currentCampaign = state.farmer?.campaign;
     let active = null;
-    if (state.target_campaign_id) {
-        const locked = state.campaigns[state.target_campaign_id];
+    const headId = (state.campaign_queue || [])[0];
+    if (headId) {
+        const locked = state.campaigns[headId];
         if (locked && locked.status === 'active') active = locked;
     }
     if (!active && currentCampaign) {
         active = Object.values(state.campaigns).find(c => c.name === currentCampaign && c.status === 'active');
     }
-    if (!active) {
-        const targets = state.target_games || [];
-        active = Object.values(state.campaigns).find(c =>
-            c.status === 'active' &&
-            (!targets.length || targets.some(tg => (c.category?.name || '').toLowerCase().includes(tg)))
-        ) || Object.values(state.campaigns).find(c => c.status === 'active');
-    }
+    if (!active) active = Object.values(state.campaigns).find(c => c.status === 'active');
     const noDrop = document.getElementById('no-drop-message');
     const dropInfo = document.getElementById('drop-info');
     if (!active) {
@@ -614,19 +581,12 @@ function renderHomeCampaigns(activeId) {
     if (!list) return;
     list.innerHTML = '';
     const queue = state.campaign_queue || [];
-    const targets = state.target_games || [];
 
     const queuedCamps = queue
         .map(cid => state.campaigns[cid])
         .filter(c => c && c.status === 'active');
 
-    const fallbackCamps = Object.values(state.campaigns).filter(c => {
-        if (c.status !== 'active' || queue.includes(c.id)) return false;
-        if (c.id === activeId) return true;
-        if (!targets.length) return true;
-        const catName = (c.category?.name || '').toLowerCase();
-        return targets.some(tg => catName.includes(tg));
-    });
+    const fallbackCamps = Object.values(state.campaigns).filter(c => c.status === 'active' && !queue.includes(c.id));
 
     const allToShow = [...queuedCamps, ...fallbackCamps];
     if (!allToShow.length) return;
@@ -820,7 +780,16 @@ function renderInventory() {
                         const resp = await fetch('/api/claim', {method:'POST', headers:{'Content-Type':'application/json'},
                             body: JSON.stringify({campaign_id: camp.id, reward_id: r.id})});
                         if (resp.ok) { btn.textContent = '✓'; btn.classList.add('claimed'); fetchCampaigns(); }
-                        else { btn.textContent = '✗'; setTimeout(() => { btn.textContent = t('inv.claim'); btn.disabled = false; }, 2000); }
+                        else {
+                            let d = {}; try { d = await resp.json(); } catch {}
+                            if (d.needs_account) {
+                                btn.textContent = '🔗 ' + d.needs_account;
+                                btn.title = t('inv.claim_needs_account', {provider: d.needs_account});
+                            } else {
+                                btn.textContent = '✗';
+                                setTimeout(() => { btn.textContent = t('inv.claim'); btn.disabled = false; }, 2000);
+                            }
+                        }
                     } catch { btn.textContent = t('inv.claim'); btn.disabled = false; }
                 };
                 item.appendChild(btn);
@@ -900,27 +869,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             state.auto_claim = e.target.checked;
             await saveSettings({auto_claim: state.auto_claim});
         };
-    }
-
-    // Mining strategy radios
-    document.querySelectorAll('input[name="mining_strategy"]').forEach(radio => {
-        radio.addEventListener('change', async (e) => {
-            state.mining_strategy = e.target.value;
-            await saveSettings({mining_strategy: state.mining_strategy});
-        });
-    });
-
-    // Target Games input
-    const tgInput = document.getElementById('target-games-input');
-    const tgSaveBtn = document.getElementById('target-games-save-btn');
-    if (tgSaveBtn && tgInput) {
-        tgSaveBtn.addEventListener('click', async () => {
-            state.target_games_raw = tgInput.value.trim();
-            await saveSettings({target_games: state.target_games_raw});
-            tgSaveBtn.textContent = t('set.actions.saved');
-            setTimeout(() => { tgSaveBtn.textContent = t('set.actions.save'); }, 2000);
-            setTimeout(() => { fetchStatus(); fetchCampaigns(true); }, 800);
-        });
     }
 
     // Kick Cookies (write-only paste or file upload)
