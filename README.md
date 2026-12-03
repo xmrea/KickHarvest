@@ -11,7 +11,7 @@
 
 ## What Changed From Upstream
 
-- 🎯 **`TARGET_GAMES` filter** — restrict mining to specific games via comma-separated name/slug substrings (e.g. `TARGET_GAMES=grand theft auto`)
+- 🎯 Inventory queue (Mine This / + Queue), finished campaigns are skipped automatically, Smart Priority fallback.
 - 🔁 **Auto-switch on offline / category change** — checks the active streamer every 2 minutes via Kick's channel API and switches automatically if they go offline or change game
 - 🔒 **Localhost-bound Docker Compose** — binds `127.0.0.1:3200:3200` by default so your Web UI and cookies aren't exposed publicly
 
@@ -27,8 +27,6 @@ cd KickHarvest
 mkdir -p data
 docker compose up -d --build
 ```
-
-Edit `TARGET_GAMES` in `docker-compose.yml` before starting (or remove it / leave blank to farm all active Kick campaigns).
 
 ### 2. Access the Web UI (SSH Tunnel)
 
@@ -47,6 +45,8 @@ Then open `http://localhost:3200`.
 3. Open **Settings → Kick Cookies** in the Web UI (`http://localhost:3200`) and either upload `cookies.txt` or paste its contents and click **Save Cookies** (stored write-only in `./data/cookies.txt`).
    *(Or copy via `scp cookies.txt user@your-vps-ip:~/KickHarvest/data/cookies.txt` and click **Settings → Reload → Start Mining**.)*
 
+If `/app/data/cookies.txt` exists (e.g. Docker secret), the Kick Cookies section is hidden and `/api/cookies` POST/DELETE return 403.
+
 ---
 
 ## Environment Variables
@@ -56,7 +56,6 @@ Then open `http://localhost:3200`.
 | `PORT` | Web UI port | `3200` |
 | `KICK_DATA_DIR` | Data directory | `/app/data` |
 | `TZ` | Timezone | `UTC` |
-| `TARGET_GAMES` | Comma-separated game name/slug filter (blank = all) | - |
 | `HTTP_PROXY` | HTTP proxy (optional) | - |
 | `HTTPS_PROXY` | HTTPS proxy (optional) | - |
 
@@ -110,4 +109,3 @@ KickHarvest/
 ## License
 
 [MIT License](LICENSE)
-
