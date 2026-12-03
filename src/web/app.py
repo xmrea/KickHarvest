@@ -19,6 +19,7 @@ DEFAULT_SETTINGS = {
     "language": "en",
     "dark_mode": True,
     "mining_strategy": "smart_priority",
+    "manual_games": [],
     "proxy": "",
     "auto_claim": True,
     "target_games": os.environ.get("TARGET_GAMES", ""),
@@ -78,7 +79,7 @@ def load_settings():
     s = dict(DEFAULT_SETTINGS)
     if os.path.exists(SETTINGS_FILE):
         try:
-            with open(SETTINGS_FILE) as f:
+            with open(SETTINGS_FILE, encoding="utf-8") as f:
                 s.update(json.load(f))
         except Exception:
             pass
@@ -107,6 +108,27 @@ def save_settings(settings):
     except Exception as e:
         logging.error(f"Failed to save settings: {e}")
         raise
+
+
+def _clean_games(value):
+    """Ordered, unique (case-insensitive), string-only game list."""
+    clean, seen = [], set()
+    for g in (value if isinstance(value, list) else []):
+        if not isinstance(g, str):
+            continue
+        g = g.strip()[:100]
+        if g and g.casefold() not in seen:
+            seen.add(g.casefold())
+            clean.append(g)
+    return clean
+
+
+def _manual_signature(s):
+    """What the farmer cares about for manual mode. The game list only matters in manual mode,
+    so editing the inventory filter while in Smart mode must NOT drop the running stream."""
+    strategy = s.get("mining_strategy")
+    games = tuple(s.get("manual_games") or []) if strategy == "manual" else ()
+    return (strategy, games)
 
 
 # ── Flask App ────────────────────────────────────────────────────
@@ -201,11 +223,14 @@ def create_app():
             action = "Idle"
             status = "STOPPED"
         queue = config.get_campaign_queue()
+        current = load_settings()
         return jsonify({
             "authenticated": _cookies_exist(),
             "target_games": config.get_target_games(),
             "target_campaign_id": queue[0] if queue else "",
             "campaign_queue": queue,
+            "mining_strategy": current.get("mining_strategy", "smart_priority"),
+            "manual_games": _clean_games(current.get("manual_games")),
             "streamers": state.get_priorities(),
             "farmer": {
                 "status": status,
@@ -598,11 +623,14 @@ def create_app():
     @app.route("/api/settings", methods=["POST"])
     def api_save_settings_route():
         data = request.get_json(force=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "Invalid payload"}), 400
         current = load_settings()
         prev_games = current.get("target_games", "")
         prev_cid = current.get("target_campaign_id", "")
         prev_queue = list(current.get("campaign_queue") or [])
         prev_proxy = current.get("proxy", "")
+        prev_manual_sig = _manual_signature(current)
         for key in DEFAULT_SETTINGS:
             if key in data:
                 current[key] = data[key]
@@ -610,6 +638,12 @@ def create_app():
             q = [str(x).strip() for x in (current.get("campaign_queue") or []) if str(x).strip()]
             current["campaign_queue"] = q
             current["target_campaign_id"] = q[0] if q else ""
+
+        # Validate strategy and manual game list (ordered, unique, strings only)
+        if current.get("mining_strategy") not in ("smart_priority", "manual"):
+            current["mining_strategy"] = "smart_priority"
+        current["manual_games"] = _clean_games(current.get("manual_games"))
+
         try:
             save_settings(current)
         except Exception as e:
@@ -621,6 +655,7 @@ def create_app():
             current.get("target_games", "") != prev_games
             or current.get("target_campaign_id", "") != prev_cid
             or list(current.get("campaign_queue") or []) != prev_queue
+            or _manual_signature(current) != prev_manual_sig
         ):
             state.request_switch()
         return jsonify({"ok": True, "settings": current})
