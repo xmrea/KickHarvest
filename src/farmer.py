@@ -34,6 +34,11 @@ async def _run_sync(func, *args, **kwargs):
 load_cookies = load_session_token
 
 
+def _norm(s):
+    """Case-insensitive, whitespace-trimmed comparison key for game names."""
+    return (s or "").strip().casefold()
+
+
 def _get_progress(cookies, client):
     """Fetch progress data and return campaign-level completion info."""
     token = cookies.get("session_token")
@@ -105,6 +110,29 @@ def _is_reward_done(reward, campaign_id, progress_data):
     if reward_prog.get("complete"):
         return True
     return False
+
+
+def _reward_watch_done(reward, campaign_id, progress_data):
+    """True if the reward is claimed OR its required watch time has been reached (claim may still be pending)."""
+    if _is_reward_done(reward, campaign_id, progress_data):
+        return True
+    cam = progress_data.get(str(campaign_id), {})
+    rid = str(reward.get("id") or reward.get("reward_id") or "")
+    rp = cam.get("rewards", {}).get(rid, {})
+    merged = {
+        "required_units": reward.get("required_units") or rp.get("required") or 0,
+        "progress": rp.get("progress"),
+    }
+    try:
+        return _is_reward_ready(merged, cam.get("progress_units", 0))
+    except Exception:
+        return False
+
+
+def _has_watch_left(campaign, progress_data):
+    """True if at least one reward of the campaign still needs watch time."""
+    cid = str(campaign.get("id", ""))
+    return any(not _reward_watch_done(r, cid, progress_data) for r in campaign.get("rewards", []))
 
 
 def _classify_campaigns(campaigns, progress_data=None):
@@ -233,6 +261,7 @@ class Farmer:
         self._last_progress_units = None
         self._last_progress_time = 0.0
         self._stalled_streamers = {}
+        self._last_notices = {}
 
     def _get_excluded_streamers(self):
         """Return currently stalled streamers whose cooldown hasn't expired."""
@@ -250,17 +279,51 @@ class Farmer:
         return {}
 
     def _get_settings(self, max_age=10):
-        """Read settings with caching (default 10s TTL)."""
+        """Read settings with caching (default 10s TTL). max_age=0 always re-reads the file.
+
+        If a read fails, the last known settings are kept so a transient error can never
+        silently flip the mining strategy.
+        """
         now = time.time()
         if self._settings_cache is not None and now - self._settings_cache_time < max_age:
             return self._settings_cache
         try:
-            with open(SETTINGS_FILE, "r") as f:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
                 self._settings_cache = json.load(f)
                 self._settings_cache_time = now
         except Exception:
-            self._settings_cache = {}
+            if self._settings_cache is None:
+                self._settings_cache = {}
         return self._settings_cache
+
+    @staticmethod
+    def _manual_games(settings):
+        """Ordered, de-duplicated manual game list. Empty unless strategy == 'manual'."""
+        if settings.get("mining_strategy") != "manual":
+            return []
+        out, seen = [], set()
+        for g in (settings.get("manual_games") or []):
+            if not isinstance(g, str):
+                continue
+            g = g.strip()
+            if g and _norm(g) not in seen:
+                seen.add(_norm(g))
+                out.append(g)
+        return out
+
+    async def _interruptible_sleep(self, seconds):
+        """Sleep, but wake up immediately on stop / switch requests."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if state.stop_signal or state.switch_requested:
+                return
+            await asyncio.sleep(1)
+
+    def _notice(self, msg, key="mode"):
+        """Log a message only when it differs from the previous one with the same key (avoids log spam)."""
+        if self._last_notices.get(key) != msg:
+            self._last_notices[key] = msg
+            state.log(msg)
 
     def _save_claim_failure(self, reward_id):
         self._claim_failed_rewards[reward_id] = time.time()
@@ -301,6 +364,7 @@ class Farmer:
                 return
             state.clear_stop()
             self.is_running = True
+        self._last_notices = {}
         state.log("Farmer started for category: Auto (Smart Priority)")
 
         # Load cookie header for direct auth (bypasses Bearer token if available)
@@ -312,16 +376,32 @@ class Farmer:
         try:
             while not state.stop_signal:
                 try:
+                    # A switch request that arrived while idle is satisfied by this fresh evaluation
+                    state.clear_switch()
+
                     cookies = load_cookies()
                     if not cookies:
                         state.log("No cookies found. Waiting...")
-                        await asyncio.sleep(30)
+                        await self._interruptible_sleep(30)
                         continue
+
+                    # Re-read settings every iteration (no cache) so UI changes apply immediately
+                    settings = self._get_settings(max_age=0)
+                    manual_games = self._manual_games(settings)
+                    if manual_games:
+                        self._notice(
+                            "Manual mode: " + " > ".join(manual_games)
+                            + " (Smart takes over when finished / nothing live)"
+                        )
+                    elif settings.get("mining_strategy") == "manual":
+                        self._notice("Manual mode: no game selected, using Smart")
+                    else:
+                        self._last_notices = {}
 
                     raw_campaigns = await self._get_campaigns(cookies)
                     if not raw_campaigns:
                         state.log("No active campaigns found. Retrying in 60s...")
-                        await asyncio.sleep(60)
+                        await self._interruptible_sleep(60)
                         continue
 
                     # Fetch progress data to determine actual completion status
@@ -331,7 +411,8 @@ class Farmer:
                         cid = str(camp.get("id", ""))
                         return any(not _is_reward_done(r, cid, progress_data) for r in camp.get("rewards", []))
 
-                    active_with_work = []
+                    # 1) Explicit "Mine" queue (highest priority)
+                    queue_pool = []
                     queue = config.get_campaign_queue()
                     if queue:
                         by_id = {str(c.get("id", "")): c for c in raw_campaigns}
@@ -345,42 +426,64 @@ class Farmer:
                             if not new_queue:
                                 state.log("Campaign queue completed — returning to Target Games filter.")
                         if new_queue:
-                            active_with_work = [by_id[new_queue[0]]]
+                            queue_pool = [by_id[new_queue[0]]]
 
-                    if not active_with_work:
-                        active_with_work = [
+                    # 2) Manual games selected in the UI (only if no queue head is active)
+                    target = None
+                    if manual_games and not queue_pool:
+                        target = await self._find_target_manual(raw_campaigns, progress_data, manual_games, cookies)
+                        if target is None:
+                            if state.stop_signal or state.switch_requested:
+                                continue
+                            self._notice(
+                                "Manual: nothing left to mine for the selected game(s), using Smart",
+                                key="fallback",
+                            )
+                        else:
+                            self._last_notices.pop("fallback", None)
+
+                    # 3) Smart: queue / TARGET_GAMES filter
+                    if target is None:
+                        active_with_work = queue_pool or [
                             c for c in raw_campaigns
                             if config.matches_target_games(c.get("category")) and _has_work(c)
                         ]
+                        if not active_with_work:
+                            state.log("All rewards completed! Nothing to farm.")
+                            await self._interruptible_sleep(300)  # Check again in 5 min
+                            continue
+                        target = await self._find_target_smart(active_with_work, cookies, progress_data)
 
-                    if not active_with_work:
-                        state.log("All rewards completed! Nothing to farm.")
-                        await asyncio.sleep(300)  # Check again in 5 min
-                        continue
-
-                    target = await self._find_target_smart(active_with_work, cookies, progress_data)
                     if target:
-                        # Start background claim checker
-                        self._claim_task = asyncio.create_task(self._claim_checker(cookies))
+                        # While Smart is running as a fallback, keep watching for a manual game to come back
+                        if manual_games and not queue_pool and "manual_rank" not in target:
+                            target["manual_rank"] = len(manual_games)
 
-                        await self._farm_stream(target, cookies)
-                        state.clear_switch()
-
-                        # Cancel claim checker when stream ends
-                        if self._claim_task:
-                            self._claim_task.cancel()
-                            try:
-                                await self._claim_task
-                            except asyncio.CancelledError:
-                                pass
+                        tasks = [asyncio.create_task(self._claim_checker(cookies))]
+                        self._claim_task = tasks[0]
+                        if "manual_rank" in target:
+                            tasks.append(asyncio.create_task(self._manual_watch(cookies, target)))
+                        try:
+                            await self._farm_stream(target, cookies)
+                        finally:
+                            for t in tasks:
+                                t.cancel()
+                            await asyncio.gather(*tasks, return_exceptions=True)
                             self._claim_task = None
+                        switched = state.switch_requested
+                        state.clear_switch()
+                        # Small guard against tight reconnect loops if the WS keeps failing
+                        if not state.stop_signal and not switched:
+                            await self._interruptible_sleep(5)
                     else:
+                        if state.stop_signal or state.switch_requested:
+                            continue
                         state.log("No suitable streamers found. Retrying in 60s...")
-                        await asyncio.sleep(60)
+                        await self._interruptible_sleep(60)
                 except Exception as e:
                     logger.exception("Error in farmer main loop iteration")
                     state.log(f"Iteration error: {e}, retrying in 60s...")
-                    await asyncio.sleep(60)
+                    await self._interruptible_sleep(60)
         except Exception as e:
             logger.exception("Farmer crashed")
             state.log(f"Fatal error: {e}")
@@ -407,25 +510,102 @@ class Farmer:
             logger.error(f"Failed to fetch campaigns: {e}")
         return []
 
-    async def _find_target_smart(self, campaigns, cookies, progress_data=None):
-        """Priority list → Team streamers → General random."""
-        # 1. Priority list
-        for username in state.get_priorities():
+    async def _find_target_manual(self, campaigns, progress_data, games, cookies, quiet=False):
+        """Manual mode: walk the selected games in the order the user picked them.
+
+        A game is only considered while at least one of its active campaigns still needs watch time.
+        Inside a game the normal Team -> General logic is used, but only streams that can actually
+        earn that game's drops are accepted (no 'any campaign' fallback, no priority list).
+        Returns None when nothing is mineable, so the caller can fall back to Smart.
+        """
+        log = (lambda m: None) if quiet else state.log
+        for rank, game in enumerate(games):
+            if state.stop_signal or state.switch_requested:
+                return None
+            wanted = _norm(game)
+            pool = [
+                c for c in campaigns
+                if _norm((c.get("category") or {}).get("name")) == wanted
+                and _has_watch_left(c, progress_data)
+            ]
+            if not pool:
+                log(f"Manual: '{game}' has no active campaign with watch time left, trying next")
+                continue
+            target = await self._find_target_smart(pool, cookies, progress_data, manual=True, quiet=quiet)
+            if target:
+                target["manual"] = True
+                target["manual_rank"] = rank
+                target["game"] = game
+                log(f"Manual: mining '{game}' -> {target['username']}")
+                return target
+            log(f"Manual: no live eligible stream for '{game}', trying next")
+        return None
+
+    async def _manual_watch(self, cookies, target, interval=120):
+        """Runs next to the WS connection while manual games are configured.
+
+        - current manual campaign reached its watch time -> switch (Smart or next manual game)
+        - a higher-priority manual game (or any manual game, if Smart is only a fallback) became available -> switch
+        """
+        while self.is_running and not state.stop_signal and not state.switch_requested:
+            await self._interruptible_sleep(interval)
+            if state.stop_signal or state.switch_requested:
+                return
+            games = self._manual_games(self._get_settings(max_age=0))
+            if not games:
+                return  # strategy changed; the settings route already requested a switch
+            rank = int(target.get("manual_rank") or 0)
             try:
-                data = await _run_sync(
-                    self.client._request,
-                    f"https://kick.com/api/v2/channels/{username}",
-                )
-                if data and data.get("livestream"):
-                    state.log(f"Priority streamer {username} is live!")
-                    return {"username": username, "channel_id": data.get("id"), "campaign_name": "Priority List"}
-            except Exception:
-                pass
+                campaigns = await self._get_campaigns(cookies)
+                progress = await _run_sync(_get_progress, cookies, self.client)
+
+                # 1) Is the campaign we are mining finished (watch time reached)?
+                cid = str(target.get("campaign_id") or "")
+                if target.get("manual") and cid:
+                    camp = next((c for c in campaigns if str(c.get("id", "")) == cid), None)
+                    if camp is not None and not _has_watch_left(camp, progress):
+                        state.log(f"Manual: watch time completed for '{target.get('game')}', re-evaluating targets...")
+                        state.request_switch()
+                        return
+
+                # 2) Is a higher-priority manual game available now? (rank 0 is already the top)
+                if rank > 0:
+                    better = await self._find_target_manual(campaigns, progress, games[:rank], cookies, quiet=True)
+                    if better:
+                        state.log(f"Manual: '{better['game']}' is available again, switching...")
+                        state.request_switch()
+                        return
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.debug(f"Manual watchdog error: {e}")
+
+    async def _find_target_smart(self, campaigns, cookies, progress_data=None, manual=False, quiet=False):
+        """Priority list → Team streamers → General random.
+
+        manual=True restricts the search to streams that can earn the given campaigns' drops:
+        the priority list and the 'any campaign' fallback are skipped.
+        """
+        log = (lambda m: None) if quiet else state.log
+
+        # 1. Priority list
+        if not manual:
+            for username in state.get_priorities():
+                try:
+                    data = await _run_sync(
+                        self.client._request,
+                        f"https://kick.com/api/v2/channels/{username}",
+                    )
+                    if data and data.get("livestream"):
+                        log(f"Priority streamer {username} is live!")
+                        return {"username": username, "channel_id": data.get("id"), "campaign_name": "Priority List"}
+                except Exception:
+                    pass
 
         # 2. Classify campaigns
         specific, general = _classify_campaigns(campaigns, progress_data)
         if specific:
-            state.log(f"Smart priority: {len(specific)} Team drops, {len(general)} General drops")
+            log(f"Smart priority: {len(specific)} Team drops, {len(general)} General drops")
 
         # 3. Team streamers
         for entry in specific:
@@ -436,7 +616,7 @@ class Farmer:
                         f"https://kick.com/api/v2/channels/{username}",
                     )
                     if data and data.get("livestream"):
-                        state.log(f"Found Team streamer: {username} (live) → {entry['name']}")
+                        log(f"Found Team streamer: {username} (live) → {entry['name']}")
                         return {
                             "username": username,
                             "channel_id": data.get("id"),
@@ -453,7 +633,7 @@ class Farmer:
             cat_id = str(general[0]["campaign"].get("category", {}).get("id", ""))
             cat_name = general[0]["campaign"].get("category", {}).get("name", "Unknown")
             if cat_id:
-                state.log(f"No Team streamers live, falling back to random {cat_name} streamer")
+                log(f"No Team streamers live, falling back to random {cat_name} streamer")
                 target = await _run_sync(self.client.get_random_stream, cat_id, self._get_excluded_streamers())
                 if target:
                     target["campaign_id"] = str(general[0]["campaign"].get("id") or "")
@@ -462,8 +642,8 @@ class Farmer:
                     target["expected_category_id"] = cat_id
                     return target
 
-        # 5. Any campaign fallback
-        if campaigns:
+        # 5. Any campaign fallback (never in manual mode: a random stream cannot earn Team drops)
+        if campaigns and not manual:
             cat_id = str(campaigns[0].get("category", {}).get("id", ""))
             if cat_id:
                 target = await _run_sync(self.client.get_random_stream, cat_id, self._get_excluded_streamers())
@@ -496,7 +676,7 @@ class Farmer:
         token = await _run_sync(self.client.get_ws_token, cookies.get("session_token"))
         if not token:
             state.log("Failed to get connection token.")
-            await asyncio.sleep(30)
+            await self._interruptible_sleep(30)
             state.set_streamer(None)
             return
 
@@ -528,15 +708,15 @@ class Farmer:
         if not token:
             return
 
-        try:
-            headers = {
-                'Authorization': f'Bearer {token}',
-                'Accept': 'application/json',
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Origin': 'https://kick.com',
-                'Referer': 'https://kick.com/',
-            }
+        headers = {
+            'Authorization': f'Bearer {token}',
+            'Accept': 'application/json',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Origin': 'https://kick.com',
+            'Referer': 'https://kick.com/',
+        }
 
+        try:
             # Fetch progress
             data = await _run_sync(
                 self.client._request,
