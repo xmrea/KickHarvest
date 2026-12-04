@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import ssl
 import http.client
 from datetime import datetime, timezone
@@ -11,7 +12,13 @@ from flask import Flask, jsonify, request, render_template, Response
 from src.state import state
 from src.farmer import farmer, _claim_needs_account
 from src import config
-from src.cookies import get_token_string, cookies_exist, validate_netscape_cookies, secret_cookies_present
+from src.cookies import (
+    get_token_string,
+    cookies_exist,
+    validate_netscape_cookies,
+    secret_cookies_present,
+    load_cookie_header,
+)
 
 SETTINGS_FILE = str(config.DATA_DIR / "settings.json")
 
@@ -21,22 +28,31 @@ DEFAULT_SETTINGS = {
     "proxy": "",
     "auto_claim": True,
     "campaign_queue": [],
+    "excluded_campaigns": [],
+    "followed_priority": [],
 }
 
 SUPPORTED_LANGUAGES = (
     ("en", "English"),
-    ("es", "Español"),
-    ("pt", "Português"),
     ("tr", "Türkçe"),
-    ("ar", "العربية"),
     ("zh", "中文"),
 )
 SUPPORTED_LANG_CODES = {code for code, _ in SUPPORTED_LANGUAGES}
 
 _ssl_ctx = ssl.create_default_context()
 
+# Bounded failed-image cache (prevents repeated slow Kick lookups for broken badge URLs)
+_failed_img_lock = threading.Lock()
+_failed_img_urls = set()
+_MAX_FAILED_IMG_URLS = 300
 
-# ── Shared helpers (use src.cookies module) ──────────────────────
+# Followed channels cache & background refresh state
+_followed_refresh_lock = threading.Lock()
+_followed_refresh_state = {"running": False, "fetched": 0, "error": None}
+_followed_live_lock = threading.Lock()
+_followed_live_cache = {"channels": [], "fetched_at": 0.0}
+_FOLLOWED_LIVE_TTL = 90.0
+
 # Backward-compatible aliases
 _cookies_exist = cookies_exist
 _read_session_token = get_token_string
@@ -82,7 +98,7 @@ def _atomic_write_text(path, content, mode=None):
     target = str(path)
     parent = os.path.dirname(os.path.abspath(target))
     os.makedirs(parent, exist_ok=True)
-    tmp_path = f"{target}.{os.getpid()}.tmp"
+    tmp_path = f"{target}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         f.write(content)
     if mode is not None:
@@ -95,10 +111,89 @@ def _atomic_write_text(path, content, mode=None):
 
 def save_settings(settings):
     try:
-        _atomic_write_text(SETTINGS_FILE, json.dumps(settings, indent=4, ensure_ascii=False))
+        config.save_runtime_settings_fields(settings)
     except Exception as e:
         logging.error(f"Failed to save settings: {e}")
         raise
+
+
+def _read_followed_cache():
+    try:
+        if config.FOLLOWED_CHANNELS_FILE.exists():
+            data = json.loads(config.FOLLOWED_CHANNELS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("channels"), list):
+                return data
+    except Exception as e:
+        logging.warning(f"Failed to read followed_channels.json: {e}")
+    return {"channels": [], "updated_at": None}
+
+
+def _sort_followed_with_priority(channels, priority):
+    rank = {slug.lower(): idx for idx, slug in enumerate(priority or [])}
+    return sorted(
+        channels,
+        key=lambda ch: (
+            0 if str(ch.get("slug", "")).lower() in rank else 1,
+            rank.get(str(ch.get("slug", "")).lower(), 999999),
+        ),
+    )
+
+
+def _start_followed_refresh():
+    """Fetch all followed channels once in a background thread (2s delay per page)."""
+    if not _cookies_exist():
+        return False
+    with _followed_refresh_lock:
+        if _followed_refresh_state["running"]:
+            return True
+        _followed_refresh_state["running"] = True
+        _followed_refresh_state["fetched"] = 0
+        _followed_refresh_state["error"] = None
+
+    def _worker():
+        try:
+            token = _read_session_token()
+            cookie_hdr = load_cookie_header()
+            if cookie_hdr and not farmer.client.cookie_header:
+                farmer.client.cookie_header = cookie_hdr
+
+            def _on_progress(count):
+                with _followed_refresh_lock:
+                    _followed_refresh_state["fetched"] = count
+
+            channels = farmer.client.get_followed_channels(
+                session_token=token,
+                live_only=False,
+                max_pages=200,
+                page_delay=2.0,
+                progress_cb=_on_progress,
+            )
+            if channels is None:
+                with _followed_refresh_lock:
+                    _followed_refresh_state["error"] = "fetch_failed"
+                return
+
+            payload = {
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "channels": channels,
+            }
+            _atomic_write_text(
+                config.FOLLOWED_CHANNELS_FILE,
+                json.dumps(payload, indent=2, ensure_ascii=False),
+            )
+            with _followed_live_lock:
+                _followed_live_cache["channels"] = [ch for ch in channels if ch.get("is_live")]
+                _followed_live_cache["fetched_at"] = datetime.now(timezone.utc).timestamp()
+        except Exception as e:
+            logging.warning(f"Followed channels background refresh failed: {e}")
+            with _followed_refresh_lock:
+                _followed_refresh_state["error"] = str(e)
+        finally:
+            with _followed_refresh_lock:
+                _followed_refresh_state["running"] = False
+
+    threading.Thread(target=_worker, daemon=True, name="followed_refresh").start()
+    return True
 
 
 # ── Flask App ────────────────────────────────────────────────────
@@ -133,12 +228,15 @@ def create_app():
         return asyncio.run_coroutine_threadsafe(coro, farmer_loop)
 
     def auto_start():
-        import time; time.sleep(2)
-        if _cookies_exist() and not farmer.is_running:
-            state.log("Auto-starting farmer (cookies detected)...")
-            # Double-check is_running inside the event loop to prevent double-start
-            run_async(farmer.run())
-        elif not _cookies_exist():
+        import time
+        time.sleep(2)
+        if _cookies_exist():
+            if not config.FOLLOWED_CHANNELS_FILE.exists():
+                _start_followed_refresh()
+            if not farmer.is_running:
+                state.log("Auto-starting farmer (cookies detected)...")
+                run_async(farmer.run())
+        else:
             state.log("No cookies found. Farmer idle. Use web UI to configure.")
 
     threading.Thread(target=auto_start, daemon=True).start()
@@ -172,7 +270,7 @@ def create_app():
     def api_health():
         return jsonify({"status": "ok"})
 
-    @app.route('/api/version')
+    @app.route("/api/version")
     def version():
         return jsonify({
             "current_version": "KickHarvest",
@@ -180,7 +278,6 @@ def create_app():
             "update_available": False,
             "download_url": "https://github.com/DevDocc/KickHarvest",
         })
-
 
     @app.route("/api/status")
     def api_status():
@@ -196,6 +293,10 @@ def create_app():
         return jsonify({
             "authenticated": _cookies_exist(),
             "campaign_queue": config.get_campaign_queue(),
+            "excluded_campaigns": config.get_excluded_campaigns(),
+            "followed_priority": config.get_followed_priority(),
+            "watch_override": farmer.watch_override_username,
+            "watch_mode": farmer.watch_mode,
             "streamers": state.get_priorities(),
             "farmer": {
                 "status": status,
@@ -313,7 +414,6 @@ def create_app():
 
     @app.route("/api/select", methods=["POST"])
     def api_select():
-        data = request.get_json(force=True)
         if not _cookies_exist():
             return jsonify({"ok": False, "msg": "Cookies missing"}), 400
         run_async(farmer.run())
@@ -324,8 +424,8 @@ def create_app():
         if farmer.is_running:
             return jsonify({"error": "already running"}), 400
         run_async(farmer.run())
-        # Wait briefly to check if farmer started successfully
-        import time; time.sleep(0.5)
+        import time
+        time.sleep(0.5)
         if farmer.is_running:
             return jsonify({"ok": True})
         return jsonify({"error": "Farmer failed to start"}), 500
@@ -356,12 +456,10 @@ def create_app():
 
     @app.route("/api/set_priority", methods=["POST"])
     def api_set_priority():
-        import re
         data = request.get_json(force=True)
         username = data.get("username", "").strip()
         if username:
-            # Validate username format (alphanumeric, underscores, hyphens, max 50 chars)
-            if not re.match(r'^[a-zA-Z0-9_-]{1,50}$', username):
+            if not re.match(r"^[a-zA-Z0-9_-]{1,50}$", username):
                 return jsonify({"error": "Invalid username format"}), 400
             if data.get("enable", True):
                 state.add_priority(username)
@@ -390,14 +488,12 @@ def create_app():
         if p_status != 200:
             return jsonify({"error": "progress fetch failed", "status": p_status}), p_status
 
-        # Progress map
         progress_map = {}
         for p in (p_data if isinstance(p_data, list) else p_data.get("data", p_data.get("campaigns", []))):
             cid = p.get("campaign_id") or p.get("id")
             if cid:
                 progress_map[cid] = p
 
-        # Merge campaigns
         merged = []
         campaigns_raw = c_data if isinstance(c_data, list) else c_data.get("data", c_data.get("campaigns", []))
         for camp in campaigns_raw:
@@ -461,7 +557,6 @@ def create_app():
 
         provider = _claim_needs_account(resp)
         if provider:
-            # Remember it so the auto-claimer stops hammering this reward
             farmer.block_claim(reward_id, campaign_id, provider)
             return jsonify({
                 "error": "account not linked",
@@ -482,20 +577,22 @@ def create_app():
         if not url or not url.startswith("https://"):
             return "", 400
 
+        with _failed_img_lock:
+            if url in _failed_img_urls:
+                return "", 404
+
         from urllib.parse import urlparse
         parsed = urlparse(url)
 
-        # Validate URL structure
         if parsed.username or parsed.password:
-            return "", 403  # Block URLs with user info
+            return "", 403
         if parsed.port and parsed.port != 443:
-            return "", 403  # Only allow standard HTTPS port
+            return "", 403
 
         host = parsed.hostname
         if host not in ("files.kick.com", "ext.kick.com", "ext.cdn.kick.com", "content.kick.com", "images.kick.com", "static.kick.com"):
             return "", 403
 
-        # Build path with query parameters
         path = parsed.path
         if parsed.query:
             path = f"{path}?{parsed.query}"
@@ -508,12 +605,16 @@ def create_app():
             })
             resp = conn.getresponse()
             if resp.status != 200:
+                if resp.status in (400, 403, 404, 410):
+                    with _failed_img_lock:
+                        if len(_failed_img_urls) >= _MAX_FAILED_IMG_URLS:
+                            _failed_img_urls.clear()
+                        _failed_img_urls.add(url)
                 return "", resp.status
 
-            # Read with size limit
             content_length = resp.getheader("Content-Length")
             if content_length and int(content_length) > MAX_IMAGE_SIZE:
-                return "", 413  # Payload Too Large
+                return "", 413
 
             data = resp.read(MAX_IMAGE_SIZE + 1)
             if len(data) > MAX_IMAGE_SIZE:
@@ -532,42 +633,42 @@ def create_app():
 
     @app.route("/api/mine_campaign", methods=["POST"])
     def api_mine_campaign():
-        """'Bunu Kaz': put the campaign at the head of the queue."""
         data = request.get_json(force=True)
         cid = str(data.get("campaign_id") or "").strip()
-        current = load_settings()
         queue = config.get_campaign_queue()
+        excluded = config.get_excluded_campaigns()
         if cid:
             queue = [cid] + [q for q in queue if q != cid]
+            excluded = [x for x in excluded if x != cid]
         else:
             queue = []
-        current["campaign_queue"] = queue
         try:
-            save_settings(current)
+            save_settings({"campaign_queue": queue, "excluded_campaigns": excluded})
         except Exception as e:
             return jsonify({"error": f"Failed to save settings: {e}"}), 500
+        farmer._settings_cache = None
 
         if farmer.is_running:
             state.request_switch()
         elif _cookies_exist():
             run_async(farmer.run())
-        return jsonify({"ok": True, "campaign_queue": queue})
+        return jsonify({"ok": True, "campaign_queue": queue, "excluded_campaigns": excluded})
 
     @app.route("/api/queue", methods=["POST"])
     def api_queue():
-        """'Sıraya Ekle' + reorder/remove/clear."""
         data = request.get_json(force=True)
         action = str(data.get("action") or "").strip().lower()
         cid = str(data.get("campaign_id") or "").strip()
         direction = str(data.get("direction") or "").strip().lower()
 
-        current = load_settings()
         queue = config.get_campaign_queue()
+        excluded = config.get_excluded_campaigns()
         old_head = queue[0] if queue else ""
 
         if action == "add" and cid:
             if cid not in queue:
                 queue.append(cid)
+            excluded = [x for x in excluded if x != cid]
         elif action == "remove" and cid:
             queue = [q for q in queue if q != cid]
         elif action == "move" and cid in queue:
@@ -582,18 +683,186 @@ def create_app():
             return jsonify({"error": "Invalid queue action"}), 400
 
         new_head = queue[0] if queue else ""
-        current["campaign_queue"] = queue
         try:
-            save_settings(current)
+            save_settings({"campaign_queue": queue, "excluded_campaigns": excluded})
         except Exception as e:
             return jsonify({"error": f"Failed to save queue: {e}"}), 500
+        farmer._settings_cache = None
 
         if new_head != old_head:
             if farmer.is_running:
                 state.request_switch()
             elif new_head and _cookies_exist():
                 run_async(farmer.run())
-        return jsonify({"ok": True, "campaign_queue": queue})
+        return jsonify({"ok": True, "campaign_queue": queue, "excluded_campaigns": excluded})
+
+    @app.route("/api/exclude_campaign", methods=["POST"])
+    def api_exclude_campaign():
+        data = request.get_json(force=True)
+        cid = str(data.get("campaign_id") or "").strip()
+        if not cid:
+            return jsonify({"error": "campaign_id required"}), 400
+        exclude = bool(data.get("exclude", True))
+
+        excluded = config.get_excluded_campaigns()
+        queue = config.get_campaign_queue()
+        if exclude:
+            if cid not in excluded:
+                excluded.append(cid)
+            queue = [q for q in queue if q != cid]
+        else:
+            excluded = [x for x in excluded if x != cid]
+
+        try:
+            save_settings({"excluded_campaigns": excluded, "campaign_queue": queue})
+        except Exception as e:
+            return jsonify({"error": f"Failed to save excluded campaigns: {e}"}), 500
+        farmer._settings_cache = None
+
+        if exclude and farmer.is_running and str(farmer._active_campaign_id or "") == cid:
+            state.log("Active campaign excluded — switching...")
+            state.request_switch()
+        elif not exclude and not farmer.is_running and _cookies_exist():
+            run_async(farmer.run())
+
+        return jsonify({"ok": True, "excluded_campaigns": excluded, "campaign_queue": queue})
+
+    # ── Followed Channels Endpoints ──────────────────────────────
+
+    @app.route("/api/followed")
+    def api_followed():
+        cache = _read_followed_cache()
+        priority = config.get_followed_priority()
+        if not cache["channels"] and _cookies_exist() and not _followed_refresh_state["running"]:
+            if not config.FOLLOWED_CHANNELS_FILE.exists():
+                _start_followed_refresh()
+        with _followed_refresh_lock:
+            refreshing = _followed_refresh_state["running"]
+            fetched = _followed_refresh_state["fetched"]
+            error = _followed_refresh_state["error"]
+        return jsonify({
+            "channels": _sort_followed_with_priority(cache["channels"], priority),
+            "priority": priority,
+            "updated_at": cache.get("updated_at"),
+            "refreshing": refreshing,
+            "fetched": fetched,
+            "error": error,
+        })
+
+    @app.route("/api/followed/refresh", methods=["POST"])
+    def api_followed_refresh():
+        if not _cookies_exist():
+            return jsonify({"ok": False, "error": "No cookies"}), 400
+        _start_followed_refresh()
+        with _followed_refresh_lock:
+            return jsonify({
+                "ok": True,
+                "refreshing": _followed_refresh_state["running"],
+                "fetched": _followed_refresh_state["fetched"],
+            })
+
+    @app.route("/api/followed/order", methods=["POST"])
+    def api_followed_order():
+        data = request.get_json(force=True)
+        action = str(data.get("action") or "").strip().lower()
+        slug = str(data.get("slug") or "").strip().lower()
+        direction = str(data.get("direction") or "").strip().lower()
+
+        priority = config.get_followed_priority()
+        if action == "add" and slug:
+            if slug not in priority:
+                priority.append(slug)
+        elif action == "remove" and slug:
+            priority = [s for s in priority if s != slug]
+        elif action == "move" and slug in priority:
+            idx = priority.index(slug)
+            if direction == "up" and idx > 0:
+                priority[idx - 1], priority[idx] = priority[idx], priority[idx - 1]
+            elif direction == "down" and idx < len(priority) - 1:
+                priority[idx + 1], priority[idx] = priority[idx], priority[idx + 1]
+        elif action == "clear":
+            priority = []
+        else:
+            return jsonify({"error": "Invalid action"}), 400
+
+        try:
+            save_settings({"followed_priority": priority})
+        except Exception as e:
+            return jsonify({"error": f"Failed to save followed priority: {e}"}), 500
+        farmer._settings_cache = None
+
+        if farmer.is_running and farmer.watch_mode == "followed_fallback":
+            state.request_switch()
+
+        return jsonify({"ok": True, "followed_priority": priority})
+
+    @app.route("/api/followed/live")
+    def api_followed_live():
+        if not _cookies_exist():
+            return jsonify({"channels": [], "priority": config.get_followed_priority()})
+        force = request.args.get("refresh") in ("1", "true", "yes")
+        now_ts = datetime.now(timezone.utc).timestamp()
+
+        with _followed_live_lock:
+            if not force and _followed_live_cache["fetched_at"] > 0 and (now_ts - _followed_live_cache["fetched_at"] < _FOLLOWED_LIVE_TTL):
+                cached = list(_followed_live_cache["channels"])
+                priority = config.get_followed_priority()
+                return jsonify({
+                    "channels": _sort_followed_with_priority(cached, priority),
+                    "priority": priority,
+                    "cached": True,
+                })
+
+            token = _read_session_token()
+            cookie_hdr = load_cookie_header()
+            if cookie_hdr and not farmer.client.cookie_header:
+                farmer.client.cookie_header = cookie_hdr
+
+            live = farmer.client.get_followed_channels(
+                session_token=token,
+                live_only=True,
+                max_pages=100,
+                page_delay=0.35,
+            )
+            if live is not None:
+                _followed_live_cache["channels"] = live
+                _followed_live_cache["fetched_at"] = now_ts
+                channels = live
+            else:
+                channels = list(_followed_live_cache["channels"])
+
+        priority = config.get_followed_priority()
+        return jsonify({
+            "channels": _sort_followed_with_priority(channels, priority),
+            "priority": priority,
+            "cached": False,
+        })
+
+    @app.route("/api/watch_channel", methods=["POST"])
+    def api_watch_channel():
+        data = request.get_json(force=True)
+        action = str(data.get("action") or "").strip().lower()
+        username = str(data.get("username") or "").strip()
+
+        if action == "stop" or not username:
+            farmer.clear_watch_override()
+            if farmer.is_running:
+                state.log("Manual watch stopped — returning to auto mode.")
+                state.request_switch()
+            return jsonify({"ok": True, "watch_override": None})
+
+        if not re.match(r"^[a-zA-Z0-9_-]{1,50}$", username):
+            return jsonify({"error": "Invalid username format"}), 400
+        if not _cookies_exist():
+            return jsonify({"error": "Cookies missing"}), 400
+
+        farmer.set_watch_override(username)
+        state.log(f"Manual watch selected: {username}")
+        if farmer.is_running:
+            state.request_switch()
+        else:
+            run_async(farmer.run())
+        return jsonify({"ok": True, "watch_override": username})
 
     @app.route("/api/settings")
     def api_settings():
@@ -605,25 +874,31 @@ def create_app():
         current = load_settings()
         prev_queue = list(current.get("campaign_queue") or [])
         prev_proxy = current.get("proxy", "")
+        updates = {}
         for key in DEFAULT_SETTINGS:
             if key in data:
-                current[key] = data[key]
-        if "campaign_queue" in data:
-            current["campaign_queue"] = [str(x).strip() for x in (current.get("campaign_queue") or []) if str(x).strip()]
+                updates[key] = data[key]
+        if "campaign_queue" in updates:
+            updates["campaign_queue"] = [str(x).strip() for x in (updates["campaign_queue"] or []) if str(x).strip()]
+        if "excluded_campaigns" in updates:
+            updates["excluded_campaigns"] = [str(x).strip() for x in (updates["excluded_campaigns"] or []) if str(x).strip()]
+        if "followed_priority" in updates:
+            updates["followed_priority"] = [str(x).strip().lower() for x in (updates["followed_priority"] or []) if str(x).strip()]
         try:
-            save_settings(current)
+            saved = config.save_runtime_settings_fields(updates)
         except Exception as e:
             return jsonify({"error": f"Failed to save settings: {e}"}), 500
+        merged = dict(DEFAULT_SETTINGS)
+        merged.update(saved)
         farmer._settings_cache = None
-        if current.get("proxy", "") != prev_proxy:
-            farmer.client.set_proxy(current.get("proxy") or None)
-        if farmer.is_running and list(current.get("campaign_queue") or []) != prev_queue:
+        if merged.get("proxy", "") != prev_proxy:
+            farmer.client.set_proxy(merged.get("proxy") or None)
+        if farmer.is_running and list(merged.get("campaign_queue") or []) != prev_queue:
             state.request_switch()
-        return jsonify({"ok": True, "settings": current})
+        return jsonify({"ok": True, "settings": merged})
 
     @app.route("/api/test_proxy", methods=["POST"])
     def api_test_proxy():
-        """Test proxy connection by making a request to Kick API."""
         import urllib.request
         import urllib.error
         import socket
@@ -636,29 +911,27 @@ def create_app():
         if not proxy_url:
             return jsonify({"ok": False, "error_code": "unknown", "detail": "Empty proxy URL"})
 
-        # Validate proxy URL format
         try:
             parsed = urlparse(proxy_url)
-            if parsed.scheme not in ('http', 'https'):
+            if parsed.scheme not in ("http", "https"):
                 return jsonify({"ok": False, "error_code": "unknown", "detail": "Only http:// or https:// is supported"})
             if not parsed.hostname:
                 return jsonify({"ok": False, "error_code": "unknown", "detail": "Invalid proxy URL format"})
 
-            # Block internal/private IPs to prevent SSRF
             try:
                 ip = ipaddress.ip_address(parsed.hostname)
                 if ip.is_private or ip.is_loopback or ip.is_link_local:
                     return jsonify({"ok": False, "error_code": "unknown", "detail": "Private/loopback proxy addresses are not allowed"})
             except ValueError:
-                if parsed.hostname in ('localhost', '127.0.0.1', '::1'):
+                if parsed.hostname in ("localhost", "127.0.0.1", "::1"):
                     return jsonify({"ok": False, "error_code": "unknown", "detail": "Localhost proxy addresses are not allowed"})
         except Exception:
             return jsonify({"ok": False, "error_code": "unknown", "detail": "Invalid proxy URL"})
 
         try:
-            proxy_handler = urllib.request.ProxyHandler({'http': proxy_url, 'https': proxy_url})
+            proxy_handler = urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
             opener = urllib.request.build_opener(proxy_handler)
-            req = urllib.request.Request("https://httpbin.org/ip", headers={'User-Agent': 'KickHarvest/1.0'})
+            req = urllib.request.Request("https://httpbin.org/ip", headers={"User-Agent": "KickHarvest/1.0"})
             response = opener.open(req, timeout=10)
             result = json.loads(response.read().decode())
             return jsonify({"ok": True, "ip": result.get("origin", "unknown")})
@@ -678,28 +951,29 @@ def create_app():
     def api_set_lang(lang):
         if lang not in SUPPORTED_LANG_CODES:
             return jsonify({"error": "unsupported language"}), 400
-        current = load_settings()
-        current["language"] = lang
         try:
-            save_settings(current)
+            save_settings({"language": lang})
         except Exception as e:
             return jsonify({"error": f"Failed to save language: {e}"}), 500
         return jsonify({"ok": True, "lang": lang})
 
     @app.route("/api/cookies", methods=["POST", "DELETE"])
     def api_upload_cookies():
-        # /app/data/cookies.txt exists (secret file) -> read-only: refuse both POST and DELETE
         if secret_cookies_present():
             return jsonify({"ok": False, "error_code": "locked"}), 403
 
         if request.method == "DELETE":
             if farmer.is_running:
                 state.request_stop()
-            for p in (config.COOKIES_TXT_FILE, config.COOKIES_FILE):
+            for p in (config.COOKIES_TXT_FILE, config.COOKIES_FILE, config.FOLLOWED_CHANNELS_FILE):
                 try:
                     p.unlink(missing_ok=True)
                 except OSError:
                     pass
+            with _followed_live_lock:
+                _followed_live_cache["channels"] = []
+                _followed_live_cache["fetched_at"] = 0.0
+            farmer.client.cookie_header = None
             return jsonify({"ok": True})
 
         MAX_BYTES = 512 * 1024
@@ -719,6 +993,16 @@ def create_app():
             return jsonify({"ok": False, "error_code": error_code}), 400
 
         _atomic_write_text(config.COOKIES_TXT_FILE, content.strip() + "\n", mode=0o600)
+        farmer.client.cookie_header = load_cookie_header()
+        try:
+            config.FOLLOWED_CHANNELS_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+        with _followed_live_lock:
+            _followed_live_cache["channels"] = []
+            _followed_live_cache["fetched_at"] = 0.0
+        _start_followed_refresh()
+
         if farmer.is_running:
             state.request_stop()
             import time as _t
