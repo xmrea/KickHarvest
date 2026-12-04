@@ -81,7 +81,7 @@
   "set.followed.refresh": "刷新列表",
   "set.followed.clear": "清空排序",
   "set.followed.ranked_title": "优先顺序",
-  "set.followed.all_title": "所有关注频道",
+  "set.followed.all_title": "其他关注频道",
   "set.followed.ranked_empty": "尚未设置优先频道，点击下方频道即可添加。",
   "set.followed.empty": "尚未加载关注频道，请点击刷新列表。",
   "set.followed.loading": "正在获取关注频道...",
