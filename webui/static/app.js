@@ -89,6 +89,7 @@ function makeImg(src, alt, cls) {
         img.remove();
     };
     img.src = proxied;
+    if (img.complete && img.naturalWidth > 0) img.style.display = '';
     return img;
 }
 
