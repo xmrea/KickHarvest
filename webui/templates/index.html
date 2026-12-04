@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ current_lang }}" dir="{{ 'rtl' if current_lang == 'ar' else 'ltr' }}">
+<html lang="{{ current_lang }}" dir="ltr">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -55,52 +55,65 @@
         <!-- ===================== Main Tab ===================== -->
         <div id="main-tab" class="tab-content active">
             <div class="main-grid">
-                <!-- Cookie Status -->
-                <section class="panel cookie-panel">
-                    <h2 data-i18n="main.cookies.title">Cookie Status</h2>
-                    <div id="cookie-status" class="cookie-status"></div>
-                    <div class="cookie-actions">
-                        <button id="btn-refresh-campaigns" class="action-button primary"
-                                data-i18n="main.cookies.refresh">Refresh Campaigns</button>
-                    </div>
-                    <div id="profile-card" class="profile-card" style="display:none;"></div>
-                    <div id="target-games-pill" class="target-games-pill" style="display:none;"></div>
-                </section>
-
-                <!-- Current Drop Progress -->
-                <section class="panel progress-panel">
-                    <h2 data-i18n="main.progress.title">Campaign Progress</h2>
-                    <div id="progress-container">
-                        <div id="no-drop-message" data-i18n="main.progress.no_drop">No active drop</div>
-                        <div id="drop-info" style="display:none;">
-                            <div class="drop-head-row">
-                                <img id="drop-cat-thumb" class="drop-cat-thumb" alt="" style="display:none;" />
-                                <div>
-                                    <div class="drop-name" id="drop-name"></div>
-                                    <div class="drop-game" id="drop-game"></div>
-                                </div>
-                            </div>
-                            <div id="next-reward-row" class="next-reward-row" style="display:none;"></div>
-                            <div class="progress-bar">
-                                <div class="progress-fill" id="progress-fill"></div>
-                            </div>
-                            <div class="progress-text" id="progress-text"></div>
+                <div class="main-col main-col-left">
+                    <!-- Cookie Status -->
+                    <section class="panel cookie-panel">
+                        <h2 data-i18n="main.cookies.title">Cookie Status</h2>
+                        <div class="cookie-top-row">
+                            <div id="cookie-status" class="cookie-status"></div>
+                            <button id="btn-refresh-campaigns" class="action-button primary"
+                                    data-i18n="main.cookies.refresh">Refresh Campaigns</button>
                         </div>
-                    </div>
-                    <div id="home-campaigns-list" class="home-campaigns-list"></div>
-                </section>
+                        <div id="target-games-pill" class="target-games-pill" style="display:none;"></div>
+                    </section>
 
-                <!-- Console Output -->
-                <section class="panel console-panel">
-                    <h2 data-i18n="main.console.title">Logs</h2>
-                    <div id="console-output" class="console-output"></div>
-                </section>
+                    <!-- Profile -->
+                    <section id="profile-panel" class="panel profile-panel" style="display:none;">
+                        <h2 data-i18n="main.profile.title">My Profile</h2>
+                        <div id="profile-card" class="profile-card"></div>
+                    </section>
 
-                <!-- Channels -->
-                <section class="panel channels-panel">
-                    <h2 data-i18n="main.channels.title">Channels</h2>
-                    <div id="channels-list" class="channels-list"></div>
-                </section>
+                    <!-- Console Output -->
+                    <section class="panel console-panel">
+                        <h2 data-i18n="main.console.title">Logs</h2>
+                        <div id="console-output" class="console-output"></div>
+                    </section>
+                </div>
+
+                <div class="main-col main-col-right">
+                    <!-- Current Drop Progress -->
+                    <section class="panel progress-panel">
+                        <h2 data-i18n="main.progress.title">Campaign Progress</h2>
+                        <div id="progress-container">
+                            <div id="no-drop-message" data-i18n="main.progress.no_drop">No active drop</div>
+                            <div id="drop-info" style="display:none;">
+                                <div class="drop-head-row">
+                                    <img id="drop-cat-thumb" class="drop-cat-thumb" alt="" style="display:none;" />
+                                    <div>
+                                        <div class="drop-name" id="drop-name"></div>
+                                        <div class="drop-game" id="drop-game"></div>
+                                    </div>
+                                </div>
+                                <div id="next-reward-row" class="next-reward-row" style="display:none;"></div>
+                                <div class="progress-bar">
+                                    <div class="progress-fill" id="progress-fill"></div>
+                                </div>
+                                <div class="progress-text" id="progress-text"></div>
+                            </div>
+                        </div>
+                        <div id="home-campaigns-list" class="home-campaigns-list"></div>
+                    </section>
+
+                    <!-- Channels -->
+                    <section class="panel channels-panel">
+                        <div class="panel-header-row">
+                            <h2 data-i18n="main.channels.title">Channels</h2>
+                            <button id="btn-refresh-followed-live" class="small-btn" type="button"
+                                    data-i18n="main.channels.refresh">Refresh</button>
+                        </div>
+                        <div id="channels-list" class="channels-list"></div>
+                    </section>
+                </div>
             </div>
         </div>
 
@@ -163,6 +176,27 @@
                             <span><span data-i18n="set.general.auto_claim">Auto-claim rewards</span></span>
                         </label>
                     </div>
+                </section>
+
+                <section class="settings-section" id="followed-settings-section">
+                    <h2 data-i18n="set.followed.title">Followed Channels Priority</h2>
+                    <p class="help-text" data-i18n="set.followed.help">When no drop campaigns remain, live followed channels are watched in this order. Click a channel name to add it to the priority list (#1, #2, #3...) and use arrows to reorder.</p>
+                    <div class="followed-toolbar">
+                        <input type="text" id="followed-search-input" class="followed-search-input"
+                               data-i18n-ph="set.followed.search"
+                               placeholder="Filter followed channels..." autocomplete="off" />
+                        <button id="followed-refresh-btn" class="action-button secondary" type="button"
+                                data-i18n="set.followed.refresh">Refresh List</button>
+                        <button id="followed-clear-btn" class="action-button danger" type="button"
+                                data-i18n="set.followed.clear">Clear Order</button>
+                    </div>
+                    <div id="followed-refresh-status" class="help-text followed-status-text" style="display:none;"></div>
+
+                    <div class="followed-subhead" data-i18n="set.followed.ranked_title">Priority Order</div>
+                    <div id="followed-ranked-list" class="followed-list-box"></div>
+
+                    <div class="followed-subhead" data-i18n="set.followed.all_title">All Followed Channels</div>
+                    <div id="followed-all-list" class="followed-list-box"></div>
                 </section>
 
                 {% if not cookies_locked %}
