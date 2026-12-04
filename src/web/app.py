@@ -273,7 +273,7 @@ def create_app():
     @app.route("/api/version")
     def version():
         return jsonify({
-            "current_version": "KickHarvest | xmrea fork - v1.2.0)",
+            "current_version": "KickHarvest | xmrea fork - v1.2.0",
             "latest_version": None,
             "update_available": False,
             "download_url": "https://github.com/xmrea/KickHarvest/",
