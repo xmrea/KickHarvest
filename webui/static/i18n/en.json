@@ -81,7 +81,7 @@
   "set.followed.refresh": "Refresh List",
   "set.followed.clear": "Clear Order",
   "set.followed.ranked_title": "Priority Order",
-  "set.followed.all_title": "All Followed Channels",
+  "set.followed.all_title": "Followed Channels",
   "set.followed.ranked_empty": "No channels prioritized yet. Click a channel below to add it.",
   "set.followed.empty": "No followed channels loaded yet. Click Refresh List.",
   "set.followed.loading": "Fetching followed channels...",
