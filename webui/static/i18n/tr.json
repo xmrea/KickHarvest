@@ -81,7 +81,7 @@
   "set.followed.refresh": "Listeyi Yenile",
   "set.followed.clear": "Sırayı Temizle",
   "set.followed.ranked_title": "Öncelik Sırası",
-  "set.followed.all_title": "Tüm Takip Edilen Kanallar",
+  "set.followed.all_title": "Takip Edilen Kanallar",
   "set.followed.ranked_empty": "Henüz öncelikli kanal seçilmedi. Eklemek için aşağıdaki bir kanala tıkla.",
   "set.followed.empty": "Henüz takip edilen kanal yüklenmedi. Listeyi Yenile butonuna bas.",
   "set.followed.loading": "Takip edilen kanallar çekiliyor...",
