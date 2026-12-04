@@ -477,7 +477,40 @@ class Farmer:
                   "expected_category_id": None,
               }
           return None
-    
+
+    async def _find_followed_for_category(self, cookies, cat_name, stalled_set):
+        """Find a live followed channel streaming the campaign's category, prioritized by followed_priority."""
+        target_cat = str(cat_name or "").strip().lower()
+        if not target_cat:
+            return None
+        live = await _run_sync(
+            self.client.get_followed_channels,
+            cookies.get("session_token"),
+            True,   # live_only (early-stop)
+            100,
+            0.35,
+        )
+        if not live:
+            return None
+        matches = [
+            ch for ch in live
+            if ch.get("slug", "").lower() not in stalled_set
+            and str(ch.get("category_name") or "").strip().lower() == target_cat
+        ]
+        if not matches:
+            return None
+        ordered = self._rank_live_followed(matches)
+        for pick in ordered:
+            ch_info = await _run_sync(self.client.get_channel_info, pick["slug"])
+            if not ch_info or not ch_info.get("is_live") or not ch_info.get("livestream_id"):
+                continue
+            return {
+                "username": ch_info.get("username") or pick["slug"],
+                "channel_id": ch_info.get("channel_id") or pick.get("channel_id"),
+                "livestream_id": ch_info.get("livestream_id"),
+            }
+        return None
+        
     async def run(self):
         if self._run_lock.locked():
             state.log("Farmer is already running.")
@@ -714,8 +747,12 @@ class Farmer:
         return []
 
     async def _find_target_smart(self, campaigns, cookies, progress_data=None):
-        """Priority list -> Team streamers -> General random."""
+        """Priority list -> Team streamers (followed priority first) -> Followed in category -> General random."""
+        stalled = {u.lower() for u in self._get_excluded_streamers()}
+
         for username in state.get_priorities():
+            if username.lower() in stalled:
+                continue
             try:
                 data = await _run_sync(
                     self.client._request,
@@ -731,15 +768,22 @@ class Farmer:
         if specific:
             state.log(f"Smart priority: {len(specific)} Team drops, {len(general)} General drops")
 
+        followed_pri = config.get_followed_priority()
+        pri_rank = {slug: idx for idx, slug in enumerate(followed_pri)}
+        fallback_team = None
+
         for entry in specific:
-            for username in entry["channels"]:
+            team_channels = sorted(
+                entry["channels"],
+                key=lambda u: (0 if u.lower() in pri_rank else 1, pri_rank.get(u.lower(), 999999)),
+            )
+            for username in team_channels:
                 try:
                     data = await _run_sync(
                         self.client._request,
                         f"https://kick.com/api/v2/channels/{username}",
                     )
                     if data and data.get("livestream"):
-                        state.log(f"Found Team streamer: {username} (live) → {entry['name']}")
                         target = {
                             "username": username,
                             "channel_id": data.get("id"),
@@ -748,19 +792,32 @@ class Farmer:
                             "expected_category_id": (entry["campaign"].get("category") or {}).get("id"),
                         }
                         target.update(_campaign_target_fields(entry["campaign"]))
+                        if username.lower() in stalled:
+                            if fallback_team is None:
+                                fallback_team = target
+                            continue
+                        state.log(f"Found Team streamer: {username} (live) → {entry['name']}")
                         return target
                 except Exception:
                     continue
+
+        if fallback_team is not None:
+            state.log(f"Found Team streamer: {fallback_team['username']} (live) → {fallback_team['campaign_name']}")
+            return fallback_team
 
         if general:
             cat_id = str(general[0]["campaign"].get("category", {}).get("id", ""))
             cat_name = general[0]["campaign"].get("category", {}).get("name", "Unknown")
             if cat_id:
-                if specific:
-                    state.log(f"No Team streamers live, falling back to random {cat_name} streamer")
+                target = await self._find_followed_for_category(cookies, cat_name, stalled)
+                if target:
+                    state.log(f"Found followed streamer for {cat_name}: {target['username']}")
                 else:
-                    state.log(f"Searching random {cat_name} streamer...")
-                target = await _run_sync(self.client.get_random_stream, cat_id, self._get_excluded_streamers())
+                    if specific:
+                        state.log(f"No Team streamers live, falling back to random {cat_name} streamer")
+                    else:
+                        state.log(f"Searching random {cat_name} streamer...")
+                    target = await _run_sync(self.client.get_random_stream, cat_id, list(stalled))
                 if target:
                     target.update(_campaign_target_fields(general[0]["campaign"]))
                     target["campaign_name"] = general[0]["name"]
@@ -770,11 +827,14 @@ class Farmer:
 
         if campaigns:
             cat_id = str(campaigns[0].get("category", {}).get("id", ""))
+            cat_name = campaigns[0].get("category", {}).get("name", "")
             if cat_id:
-                target = await _run_sync(self.client.get_random_stream, cat_id, self._get_excluded_streamers())
+                target = await self._find_followed_for_category(cookies, cat_name, stalled)
+                if not target:
+                    target = await _run_sync(self.client.get_random_stream, cat_id, list(stalled))
                 if target:
                     target.update(_campaign_target_fields(campaigns[0]))
-                    target["campaign_name"] = "Fallback"
+                    target["campaign_name"] = campaigns[0].get("name") or "Fallback"
                     target["is_campaign_channel"] = False
                     target["expected_category_id"] = cat_id
                     return target
@@ -889,6 +949,7 @@ class Farmer:
             )
 
             progress_list = [] if not data else (data if isinstance(data, list) else data.get("data", []))
+            saw_active_in_progress = False
 
             for item in progress_list:
                 campaign_id = item.get("campaign_id") or item.get("id")
@@ -899,6 +960,8 @@ class Farmer:
                     and self._active_streamer
                     and str(campaign_id) == str(self._active_campaign_id)
                 )
+                if is_active:
+                    saw_active_in_progress = True
 
                 for r in item.get("rewards", []):
                     reward_id = r.get("reward_id") or r.get("id")
@@ -960,10 +1023,26 @@ class Farmer:
                         if self._last_progress_units is None or units > self._last_progress_units:
                             self._last_progress_units = units
                             self._last_progress_time = now_ts
-                        elif now_ts - self._last_progress_time >= 300:
+                        elif now_ts - self._last_progress_time >= 180:
                             self._stalled_streamers[self._active_streamer.lower()] = now_ts + 600
-                            state.log(f"No progress on {self._active_streamer} for 5 min, switching streamer...")
+                            state.log(f"No progress on {self._active_streamer} for 3 min, switching streamer...")
                             state.request_switch()
+
+            if (
+                self.watch_mode == "campaign"
+                and self._active_campaign_id
+                and self._active_streamer
+                and not saw_active_in_progress
+                and not state.switch_requested
+            ):
+                now_ts = time.time()
+                if self._last_progress_units is None:
+                    self._last_progress_units = 0
+                    self._last_progress_time = now_ts
+                elif now_ts - self._last_progress_time >= 180:
+                    self._stalled_streamers[self._active_streamer.lower()] = now_ts + 600
+                    state.log(f"No progress on {self._active_streamer} for 3 min, switching streamer...")
+                    state.request_switch()
 
         except Exception as e:
             logger.debug(f"Claim check error: {e}")
