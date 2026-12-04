@@ -226,7 +226,7 @@ header h1 {
     padding-bottom: 8px;
 }
 
-.panel-header-row h2 {
+.panel .panel-header-row h2 {
     margin-bottom: 0;
     border-bottom: none;
     padding-bottom: 0;
