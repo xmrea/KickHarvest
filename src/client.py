@@ -38,7 +38,6 @@ class KickClient:
         )
         self.headers = dict(BASE_HEADERS)
         self.cookie_header = None  # Full cookie header for direct auth
-        # 使用 tls_client 模拟 Chrome TLS 指纹
         self._init_session()
 
     def set_proxy(self, proxy=None):
@@ -54,7 +53,7 @@ class KickClient:
         self._init_session()
 
     def _init_session(self):
-        """初始化带 TLS 指纹的 HTTP 会话"""
+        """Initialize HTTP session with Chrome 120 TLS fingerprint."""
         try:
             import tls_client
             self.session = tls_client.Session(
@@ -70,7 +69,6 @@ class KickClient:
 
     def _request(self, url, extra_headers=None, timeout=10, retries=3):
         headers = dict(self.headers)
-        # Add cookie header for kick.com domains if available
         if self.cookie_header and "kick.com" in url:
             headers["Cookie"] = self.cookie_header
         if extra_headers:
@@ -79,7 +77,6 @@ class KickClient:
         for attempt in range(retries):
             try:
                 if self.session:
-                    # 使用 tls_client（带 TLS 指纹）
                     resp = self.session.get(url, headers=headers, timeout_seconds=timeout)
                     if resp.status_code == 200:
                         return resp.json()
@@ -92,7 +89,6 @@ class KickClient:
                     logger.warning(f"HTTP {resp.status_code}: {url}")
                     return None
                 else:
-                    # 回退到 http.client（无 TLS 指纹）
                     import http.client
                     import ssl
                     from urllib.parse import urlparse
@@ -163,42 +159,142 @@ class KickClient:
         return None
 
     def get_channel_info(self, username):
-        """Get channel info including livestream_id."""
+        """Get channel info including livestream_id and current category."""
         try:
             data = self._request(f"https://kick.com/api/v2/channels/{username}")
             if data:
-                livestream = data.get("livestream", {})
+                livestream = data.get("livestream")
+                is_live = isinstance(livestream, dict) and livestream.get("is_live") is not False
+                category_name = ""
+                if isinstance(livestream, dict):
+                    cats = livestream.get("categories") or []
+                    if cats and isinstance(cats[0], dict):
+                        category_name = cats[0].get("name") or ""
                 return {
                     "channel_id": data.get("id"),
-                    "livestream_id": livestream.get("id") if livestream else None,
+                    "livestream_id": livestream.get("id") if is_live else None,
                     "username": data.get("slug", username),
+                    "is_live": is_live,
+                    "category_name": category_name,
+                    "viewer_count": livestream.get("viewer_count", 0) if is_live else 0,
+                    "session_title": livestream.get("session_title") or "" if is_live else "",
                 }
         except Exception as e:
             logger.error(f"Failed to get channel info for {username}: {e}")
         return None
 
+    def get_followed_channels(
+        self,
+        session_token=None,
+        live_only=False,
+        max_pages=200,
+        page_delay=2.0,
+        progress_cb=None,
+    ):
+        """Fetch followed channels from Kick's cursor-paginated v2 endpoint.
+
+        When live_only=True, stops as soon as the first offline channel is encountered
+        (Kick returns live followed channels first). Returns None if page 0 fails.
+        """
+        extra_headers = {}
+        if session_token:
+            extra_headers["Authorization"] = f"Bearer {session_token}"
+
+        cursor = 0
+        seen = set()
+        results = []
+
+        for page in range(max_pages):
+            url = f"https://kick.com/api/v2/channels/followed?cursor={cursor}"
+            try:
+                data = self._request(url, extra_headers=extra_headers or None, timeout=12)
+            except Exception as e:
+                logger.warning(f"Failed to fetch followed channels at cursor={cursor}: {e}")
+                return None if page == 0 else results
+
+            if not isinstance(data, dict):
+                return None if page == 0 else results
+
+            channels = data.get("channels")
+            if not isinstance(channels, list) or not channels:
+                break
+
+            hit_offline = False
+            for ch in channels:
+                if not isinstance(ch, dict):
+                    continue
+                slug = str(ch.get("channel_slug") or ch.get("slug") or "").strip()
+                if not slug:
+                    continue
+                is_live = bool(ch.get("is_live"))
+                if live_only and not is_live:
+                    hit_offline = True
+                    break
+                key = slug.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                results.append({
+                    "channel_id": ch.get("channel_id") or ch.get("id"),
+                    "slug": slug,
+                    "username": ch.get("user_username") or ch.get("username") or slug,
+                    "is_live": is_live,
+                    "viewer_count": int(ch.get("viewer_count") or 0),
+                    "category_name": ch.get("category_name") or "",
+                    "session_title": ch.get("session_title") or "",
+                    "profile_picture": ch.get("profile_picture") or "",
+                })
+
+            if progress_cb:
+                try:
+                    progress_cb(len(results))
+                except Exception:
+                    pass
+
+            if hit_offline or len(channels) < 5:
+                break
+
+            next_cursor = data.get("nextCursor")
+            if next_cursor is None or next_cursor == cursor:
+                break
+            cursor = next_cursor
+            if page_delay > 0:
+                time.sleep(page_delay)
+
+        return results
+
     def is_stream_valid(self, username, expected_category_id=None):
-        """Return (True, None) if stream is live and still in the expected category."""
+        """Return (valid, reason, category_name) for stream health & category tracking."""
         data = self._request(f"https://kick.com/api/v2/channels/{username}")
         if not isinstance(data, dict):
-            return True, None
+            return True, None, None
 
         ls = data.get("livestream")
         if not isinstance(ls, dict) or ls.get("is_live") is False:
-            return False, "went offline"
+            return False, "went offline", None
+
+        cats = ls.get("categories") or []
+        cat_name = cats[0].get("name") if cats and isinstance(cats[0], dict) else None
 
         if expected_category_id:
-            cats = ls.get("categories") or []
             if not any(str(c.get("id") or "") == str(expected_category_id) for c in cats):
-                return False, "changed category"
+                return False, "changed category", cat_name
 
-        return True, None
+        return True, None, cat_name
 
-    async def connect_ws(self, channel_id, token, username, livestream_id=None, expected_category_id=None):
+    async def connect_ws(
+        self,
+        channel_id,
+        token,
+        username,
+        livestream_id=None,
+        expected_category_id=None,
+        periodic_cb=None,
+        periodic_interval=240,
+    ):
         import websockets
         from src.state import state
 
-        # Use channel_id as fallback if livestream_id not provided
         if livestream_id is None:
             livestream_id = channel_id
 
@@ -214,10 +310,8 @@ class KickClient:
                 ping_timeout=10,
                 close_timeout=5,
             ) as ws:
-                # 发送握手
                 await ws.send(json.dumps({"type": "channel_handshake", "data": {"message": {"channelId": channel_id}}}))
 
-                # 连接后立即发送 user_event
                 await ws.send(json.dumps({
                     "type": "user_event",
                     "data": {"message": {
@@ -230,11 +324,11 @@ class KickClient:
                 counter = 0
                 last_user_event = time.time()
                 last_cat_check = time.time()
+                last_periodic = time.time()
 
                 while not state.stop_signal and not state.switch_requested:
                     counter += 1
 
-                    # 交替发送 ping 和 handshake（模仿 kickautodrops）
                     if counter % 2 == 0:
                         await ws.send(json.dumps({"type": "ping"}))
                     else:
@@ -251,7 +345,6 @@ class KickClient:
                         logger.warning("WS connection lost, reconnecting...")
                         break
 
-                    # 每 60 秒发送一次 user_event（关键改动！原来是 5 分钟）
                     now = time.time()
                     if now - last_user_event >= 60:
                         await ws.send(json.dumps({
@@ -269,31 +362,36 @@ class KickClient:
                             last_cat_check = now
                             try:
                                 loop = asyncio.get_running_loop()
-                                valid, reason = await loop.run_in_executor(
+                                valid, reason, cat_name = await loop.run_in_executor(
                                     None, self.is_stream_valid, username, expected_category_id
                                 )
                                 if not valid:
                                     state.log(f"{username} {reason}, switching streamer...")
                                     break
+                                if expected_category_id is None and cat_name and cat_name != state.current_campaign:
+                                    state.set_streamer(username, state.channel_type, cat_name)
                             except Exception:
                                 pass
 
-                    # 精确控制 user_event 间隔为 60 秒
-                    # 计算下一次 user_event 的时间
+                        if periodic_cb is not None and (now - last_periodic >= periodic_interval):
+                            last_periodic = now
+                            try:
+                                should_switch = await periodic_cb()
+                                if should_switch:
+                                    break
+                            except Exception as e:
+                                logger.debug(f"Periodic check error: {e}")
+
                     time_since_last = time.time() - last_user_event
                     if time_since_last < 60:
-                        # 等待剩余时间
                         wait_time = 60 - time_since_last
-                        # 在等待期间继续发送 ping/handshake
                         while wait_time > 0 and not state.stop_signal and not state.switch_requested:
                             chunk = min(wait_time, 1)
                             await asyncio.sleep(chunk)
                             wait_time -= chunk
-                            # 如果快到 60 秒了，跳出循环发送 user_event
                             if wait_time <= 2:
                                 break
                     else:
-                        # 已经超过 60 秒，短暂延迟后继续
                         await asyncio.sleep(2)
 
                 if state.stop_signal:
