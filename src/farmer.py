@@ -282,25 +282,20 @@ class Farmer:
         # Watch modes: "campaign" | "followed_fallback" | "watch_override" | None
         self.watch_mode = None
         self._override_lock = threading.Lock()
-        self._watch_override = None  # {"username": slug, "known_campaign_ids": set(...)}
-        self._last_workable_campaign_ids = set()
+        self._watch_override = None  # username string or None
 
-    def set_watch_override(self, username, known_campaign_ids=None):
+    def set_watch_override(self, username):
         uname = str(username or "").strip()
         if not uname:
             self.clear_watch_override()
             return
         with self._override_lock:
-            snap = set(known_campaign_ids) if known_campaign_ids is not None else set(self._last_workable_campaign_ids)
-            self._watch_override = {
-                "username": uname,
-                "known_campaign_ids": snap,
-            }
+            self._watch_override = uname
 
     def clear_watch_override(self, expected_username=None):
         with self._override_lock:
             if expected_username is not None:
-                cur = (self._watch_override or {}).get("username", "").lower()
+                cur = (self._watch_override or "").lower()
                 if cur != expected_username.lower():
                     return False
             self._watch_override = None
@@ -308,17 +303,12 @@ class Farmer:
 
     def get_watch_override(self):
         with self._override_lock:
-            if not self._watch_override:
-                return None
-            return {
-                "username": self._watch_override["username"],
-                "known_campaign_ids": set(self._watch_override["known_campaign_ids"]),
-            }
+            return self._watch_override
 
     @property
     def watch_override_username(self):
         with self._override_lock:
-            return self._watch_override["username"] if self._watch_override else None
+            return self._watch_override
 
     def _get_excluded_streamers(self):
         now = time.time()
@@ -433,7 +423,6 @@ class Farmer:
                 continue
             if any(not _is_reward_done(r, cid, progress_data, blocked) for r in camp.get("rewards", [])):
                 out.add(cid)
-        self._last_workable_campaign_ids = out
         return out
 
     def _rank_live_followed(self, live_channels):
@@ -448,35 +437,35 @@ class Farmer:
         )
 
     async def _find_followed_fallback(self, cookies):
-          """Return highest-priority live followed channel target dict, or None."""
-          live = await _run_sync(
-              self.client.get_followed_channels,
-              cookies.get("session_token"),
-              True,   # live_only (early-stop)
-              100,
-              0.35,
-          )
-          if not live:
-              return None
-          ordered = self._rank_live_followed(live)
-          for pick in ordered:
-              ch_info = await _run_sync(self.client.get_channel_info, pick["slug"])
-              if ch_info and (not ch_info.get("is_live") or not ch_info.get("livestream_id")):
-                  continue
-              category_name = (
-                  (ch_info or {}).get("category_name")
-                  or pick.get("category_name")
-                  or "Live"
-              )
-              return {
-                  "username": (ch_info or {}).get("username") or pick["slug"],
-                  "channel_id": (ch_info or {}).get("channel_id") or pick.get("channel_id"),
-                  "livestream_id": (ch_info or {}).get("livestream_id"),
-                  "campaign_name": category_name,
-                  "is_campaign_channel": False,
-                  "expected_category_id": None,
-              }
-          return None
+        """Return highest-priority live followed channel target dict, or None."""
+        live = await _run_sync(
+            self.client.get_followed_channels,
+            cookies.get("session_token"),
+            True,   # live_only (early-stop)
+            100,
+            0.35,
+        )
+        if not live:
+            return None
+        ordered = self._rank_live_followed(live)
+        for pick in ordered:
+            ch_info = await _run_sync(self.client.get_channel_info, pick["slug"])
+            if ch_info and (not ch_info.get("is_live") or not ch_info.get("livestream_id")):
+                continue
+            category_name = (
+                (ch_info or {}).get("category_name")
+                or pick.get("category_name")
+                or "Live"
+            )
+            return {
+                "username": (ch_info or {}).get("username") or pick["slug"],
+                "channel_id": (ch_info or {}).get("channel_id") or pick.get("channel_id"),
+                "livestream_id": (ch_info or {}).get("livestream_id"),
+                "campaign_name": category_name,
+                "is_campaign_channel": False,
+                "expected_category_id": None,
+            }
+        return None
 
     async def _find_followed_for_category(self, cookies, cat_name, stalled_set):
         """Find a live followed channel streaming the campaign's category, prioritized by followed_priority."""
@@ -510,7 +499,7 @@ class Farmer:
                 "livestream_id": ch_info.get("livestream_id"),
             }
         return None
-        
+
     async def run(self):
         if self._run_lock.locked():
             state.log("Farmer is already running.")
@@ -543,9 +532,8 @@ class Farmer:
                         self.client.cookie_header = latest_header
 
                     # ── 0) Manual "Watch" Override Mode ─────────────────────────
-                    override = self.get_watch_override()
-                    if override:
-                        ov_user = override["username"]
+                    ov_user = self.get_watch_override()
+                    if ov_user:
                         ch_info = await _run_sync(self.client.get_channel_info, ov_user)
                         if not ch_info or not ch_info.get("is_live") or not ch_info.get("livestream_id"):
                             state.log(f"Followed streamer {ov_user} is offline, returning to auto mode.")
@@ -563,26 +551,13 @@ class Farmer:
                             "expected_category_id": None,
                         }
 
-                        async def _check_override_new_campaign():
-                            workable = await self._get_workable_campaign_ids(cookies)
-                            new_ones = workable - override["known_campaign_ids"]
-                            if new_ones:
-                                state.log("New campaign detected! Leaving manual watch to mine campaign...")
-                                self.clear_watch_override(expected_username=ov_user)
-                                state.request_switch()
-                                return True
-                            return False
-
                         self._claim_task = asyncio.create_task(self._claim_checker(cookies))
                         await self._farm_stream(
                             target,
                             cookies,
                             mode="watch_override",
-                            periodic_cb=_check_override_new_campaign,
-                            periodic_interval=180,
                         )
                         if not state.switch_requested:
-                            # Stream went offline naturally -> return to auto mode
                             self.clear_watch_override(expected_username=ov_user)
                         state.clear_switch()
                         if self._claim_task:
@@ -608,7 +583,6 @@ class Farmer:
                         c for c in raw_campaigns
                         if str(c.get("id", "")) not in excluded and _has_work(c)
                     ]
-                    self._last_workable_campaign_ids = {str(c.get("id", "")) for c in workable_campaigns}
 
                     active_with_work = []
                     queue = config.get_campaign_queue()
@@ -661,7 +635,6 @@ class Farmer:
                                 state.request_switch()
                                 return True
 
-                            # Option 1-B: switch if a higher-ranked followed channel went live
                             priority = config.get_followed_priority()
                             if watched_slug in priority:
                                 cur_rank = priority.index(watched_slug)
