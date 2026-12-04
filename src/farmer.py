@@ -448,33 +448,36 @@ class Farmer:
         )
 
     async def _find_followed_fallback(self, cookies):
-        """Return highest-priority live followed channel target dict, or None."""
-        live = await _run_sync(
-            self.client.get_followed_channels,
-            cookies.get("session_token"),
-            True,   # live_only (early-stop)
-            100,
-            0.35,
-        )
-        if not live:
-            return None
-        ordered = self._rank_live_followed(live)
-        pick = ordered[0]
-        ch_info = await _run_sync(self.client.get_channel_info, pick["slug"])
-        category_name = (
-            (ch_info or {}).get("category_name")
-            or pick.get("category_name")
-            or "Live"
-        )
-        return {
-            "username": (ch_info or {}).get("username") or pick["slug"],
-            "channel_id": (ch_info or {}).get("channel_id") or pick.get("channel_id"),
-            "livestream_id": (ch_info or {}).get("livestream_id"),
-            "campaign_name": category_name,
-            "is_campaign_channel": False,
-            "expected_category_id": None,
-        }
-
+          """Return highest-priority live followed channel target dict, or None."""
+          live = await _run_sync(
+              self.client.get_followed_channels,
+              cookies.get("session_token"),
+              True,   # live_only (early-stop)
+              100,
+              0.35,
+          )
+          if not live:
+              return None
+          ordered = self._rank_live_followed(live)
+          for pick in ordered:
+              ch_info = await _run_sync(self.client.get_channel_info, pick["slug"])
+              if ch_info and (not ch_info.get("is_live") or not ch_info.get("livestream_id")):
+                  continue
+              category_name = (
+                  (ch_info or {}).get("category_name")
+                  or pick.get("category_name")
+                  or "Live"
+              )
+              return {
+                  "username": (ch_info or {}).get("username") or pick["slug"],
+                  "channel_id": (ch_info or {}).get("channel_id") or pick.get("channel_id"),
+                  "livestream_id": (ch_info or {}).get("livestream_id"),
+                  "campaign_name": category_name,
+                  "is_campaign_channel": False,
+                  "expected_category_id": None,
+              }
+          return None
+    
     async def run(self):
         if self._run_lock.locked():
             state.log("Farmer is already running.")
