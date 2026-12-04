@@ -13,7 +13,7 @@
 
 - 🎯 **Campaign Queue &amp; Exclude** — Mine This / + Queue ordering, plus an **Exclude** toggle to ignore unwanted campaigns (hidden from Main and skipped by the farmer)
 - ⭐ **Followed Channels Priority &amp; Fallback** — Fetch and rank your followed channels in Settings (`#1, #2, #3...`); when no active drop campaigns remain, automatically watches your highest-priority live followed channel while still checking for new campaigns and claiming daily/weekly rewards
-- 📺 **Live Watch Override (`Watch` / `Leave`)** — Lists currently live followed channels with their game/category in **Main → Channels**; click **Watch** to temporarily watch any streamer until they go offline, a new campaign starts, or you click **Leave**
+- 📺 **Live Watch Override (`Watch` / `Leave`)** — Lists currently live followed channels with their game/category in **Main → Channels**; click **Watch** to temporarily watch any streamer until they go offline, until they go offline or you click **Leave**
 - 🔁 **Auto-switch on offline / category change** — Checks the active streamer every 2 minutes via Kick's channel API and switches automatically if they go offline or change game
 - ⚡ **UI &amp; Resource Improvements** — Dedicated **My Profile** panel, instant optimistic UI updates in Inventory, optimization, EN/TR/ZH localization
 - 🐳 **Docker &amp; Render Ready** — Run locally/on VPS via `docker-compose.yml` (`127.0.0.1:3200`) or deploy directly via `Dockerfile` (e.g. Render.com)
