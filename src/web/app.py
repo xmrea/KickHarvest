@@ -640,6 +640,7 @@ def create_app():
         if cid:
             queue = [cid] + [q for q in queue if q != cid]
             excluded = [x for x in excluded if x != cid]
+            farmer.clear_watch_override()
         else:
             queue = []
         try:
@@ -690,6 +691,8 @@ def create_app():
         farmer._settings_cache = None
 
         if new_head != old_head:
+            if new_head:
+                farmer.clear_watch_override()
             if farmer.is_running:
                 state.request_switch()
             elif new_head and _cookies_exist():
@@ -722,10 +725,14 @@ def create_app():
         if exclude and farmer.is_running and str(farmer._active_campaign_id or "") == cid:
             state.log("Active campaign excluded — switching...")
             state.request_switch()
-        elif not exclude and not farmer.is_running and _cookies_exist():
-            run_async(farmer.run())
+        elif not exclude:
+            if not farmer.is_running and _cookies_exist():
+                run_async(farmer.run())
+            elif farmer.is_running and farmer.watch_mode == "followed_fallback":
+                state.request_switch()
 
         return jsonify({"ok": True, "excluded_campaigns": excluded, "campaign_queue": queue})
+
 
     # ── Followed Channels Endpoints ──────────────────────────────
 
