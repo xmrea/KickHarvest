@@ -1335,7 +1335,8 @@ header h1 {
 
 .profile-username {
     color: var(--accent-color);
-    font-weight: 600;
+    font-weight: 700;
+    font-size: 15px;
 }
 
 .profile-streak {
