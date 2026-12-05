@@ -84,3 +84,23 @@ def save_runtime_settings_fields(updates):
         tmp.write_text(json.dumps(s, indent=4, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, SETTINGS_FILE)
         return s
+
+def update_runtime_settings(mutator):
+    """Atomically read, mutate, and write settings.json under _SETTINGS_LOCK."""
+    with _SETTINGS_LOCK:
+        s = {}
+        try:
+            if SETTINGS_FILE.exists():
+                loaded = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    s = loaded
+        except Exception:
+            s = {}
+        for key in _OBSOLETE_SETTINGS:
+            s.pop(key, None)
+        mutator(s)
+        SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = SETTINGS_FILE.with_name(f"{SETTINGS_FILE.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(s, indent=4, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, SETTINGS_FILE)
+        return s
