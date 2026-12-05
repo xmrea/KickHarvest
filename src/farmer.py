@@ -569,80 +569,88 @@ class Farmer:
                             self._claim_task = None
                         continue
 
-                    # ── 1) Normal Campaign Flow (with Excluded filter) ──────────
-                    raw_campaigns = await self._get_campaigns(cookies)
-                    excluded = set(config.get_excluded_campaigns())
-                    progress_data = await _run_sync(_get_progress, cookies, self.client) if raw_campaigns else {}
-                    blocked = self.blocked_reward_ids()
+                    followed_only = config.get_followed_only()
+                    raw_campaigns = []
 
-                    def _has_work(camp):
-                        cid = str(camp.get("id", ""))
-                        return any(not _is_reward_done(r, cid, progress_data, blocked) for r in camp.get("rewards", []))
+                    # ── 1) Normal Campaign Flow (skipped in Followed-Only mode) ──
+                    if not followed_only:
+                        raw_campaigns = await self._get_campaigns(cookies)
+                        excluded = set(config.get_excluded_campaigns())
+                        progress_data = await _run_sync(_get_progress, cookies, self.client) if raw_campaigns else {}
+                        blocked = self.blocked_reward_ids()
 
-                    workable_campaigns = [
-                        c for c in raw_campaigns
-                        if str(c.get("id", "")) not in excluded and _has_work(c)
-                    ]
+                        def _has_work(camp):
+                            cid = str(camp.get("id", ""))
+                            return any(not _is_reward_done(r, cid, progress_data, blocked) for r in camp.get("rewards", []))
 
-                    active_with_work = []
-                    queue = config.get_campaign_queue()
-                    if queue:
-                        by_id = {str(c.get("id", "")): c for c in raw_campaigns}
-                        new_queue = [
-                            cid for cid in queue
-                            if cid in by_id and cid not in excluded and _has_work(by_id[cid])
+                        workable_campaigns = [
+                            c for c in raw_campaigns
+                            if str(c.get("id", "")) not in excluded and _has_work(c)
                         ]
-                        if new_queue != queue:
-                            removed_ids = {cid for cid in queue if cid not in new_queue}
-                            for cid in queue:
-                                if cid not in new_queue:
-                                    name = (by_id.get(cid) or {}).get("name") or cid[:12]
-                                    state.log(f"Queued campaign finished/ended: {name} — moving on.")
-                            config.update_runtime_settings(
-                                lambda s: s.__setitem__(
-                                    "campaign_queue",
-                                    [cid for cid in config._clean_id_list(s.get("campaign_queue")) if cid not in removed_ids],
+
+                        active_with_work = []
+                        queue = config.get_campaign_queue()
+                        if queue:
+                            by_id = {str(c.get("id", "")): c for c in raw_campaigns}
+                            new_queue = [
+                                cid for cid in queue
+                                if cid in by_id and cid not in excluded and _has_work(by_id[cid])
+                            ]
+                            if new_queue != queue:
+                                removed_ids = {cid for cid in queue if cid not in new_queue}
+                                for cid in queue:
+                                    if cid not in new_queue:
+                                        name = (by_id.get(cid) or {}).get("name") or cid[:12]
+                                        state.log(f"Queued campaign finished/ended: {name} — moving on.")
+                                config.update_runtime_settings(
+                                    lambda s: s.__setitem__(
+                                        "campaign_queue",
+                                        [cid for cid in config._clean_id_list(s.get("campaign_queue")) if cid not in removed_ids],
+                                    )
                                 )
-                            )
-                            self._settings_cache = None
-                            if not new_queue:
-                                state.log("Campaign queue completed — returning to Smart Priority.")
-                        if new_queue:
-                            active_with_work = [by_id[new_queue[0]]]
+                                self._settings_cache = None
+                                if not new_queue:
+                                    state.log("Campaign queue completed — returning to Smart Priority.")
+                            if new_queue:
+                                active_with_work = [by_id[new_queue[0]]]
 
-                    if not active_with_work:
-                        active_with_work = workable_campaigns
+                        if not active_with_work:
+                            active_with_work = workable_campaigns
 
-                    if active_with_work:
-                        target = await self._find_target_smart(active_with_work, cookies, progress_data)
-                        if target:
-                            self._claim_task = asyncio.create_task(self._claim_checker(cookies))
-                            await self._farm_stream(target, cookies, mode="campaign")
-                            state.clear_switch()
-                            if self._claim_task:
-                                self._claim_task.cancel()
-                                try:
-                                    await self._claim_task
-                                except asyncio.CancelledError:
-                                    pass
-                                self._claim_task = None
-                            continue
-                        if state.switch_requested:
-                            state.clear_switch()
-                            continue
+                        if active_with_work:
+                            target = await self._find_target_smart(active_with_work, cookies, progress_data)
+                            if target:
+                                self._claim_task = asyncio.create_task(self._claim_checker(cookies))
+                                await self._farm_stream(target, cookies, mode="campaign")
+                                state.clear_switch()
+                                if self._claim_task:
+                                    self._claim_task.cancel()
+                                    try:
+                                        await self._claim_task
+                                    except asyncio.CancelledError:
+                                        pass
+                                    self._claim_task = None
+                                continue
+                            if state.switch_requested:
+                                state.clear_switch()
+                                continue
 
-                    # ── 2) No Campaigns Left -> Followed Channels Fallback ──────
+                    # ── 2) Followed Channels (Fallback or Followed-Only mode) ──
                     followed_target = await self._find_followed_fallback(cookies)
                     if followed_target:
                         watched_slug = followed_target["username"].lower()
-                        state.log(f"No active drops — watching followed channel: {followed_target['username']}")
+                        if followed_only:
+                            state.log(f"Followed-only mode — watching followed channel: {followed_target['username']}")
+                        else:
+                            state.log(f"No active drops — watching followed channel: {followed_target['username']}")
 
                         async def _check_fallback_switch():
-                            workable = await self._get_workable_campaign_ids(cookies)
-                            if workable:
-                                state.log("New campaign found! Switching to campaign farming...")
-                                state.request_switch()
-                                return True
+                            if not config.get_followed_only():
+                                workable = await self._get_workable_campaign_ids(cookies)
+                                if workable:
+                                    state.log("New campaign found! Switching to campaign farming...")
+                                    state.request_switch()
+                                    return True
 
                             priority = config.get_followed_priority()
                             if watched_slug in priority:
@@ -685,7 +693,9 @@ class Farmer:
                             self._claim_task = None
                         continue
 
-                    if not raw_campaigns:
+                    if followed_only:
+                        state.log("Followed-only mode — no live followed channels. Waiting...")
+                    elif not raw_campaigns:
                         state.log("No active campaigns found. Retrying in 60s...")
                     else:
                         state.log("All rewards completed and no live followed channels. Waiting...")
@@ -694,7 +704,7 @@ class Farmer:
                         await self._try_claim_rewards(cookies)
                     except Exception as e:
                         logger.debug(f"Idle claim check error: {e}")
-                    await self._interruptible_sleep(120 if raw_campaigns else 60)
+                    await self._interruptible_sleep(60 if (followed_only or not raw_campaigns) else 120)
                     state.clear_switch()
                 except Exception as e:
                     logger.exception("Error in farmer main loop iteration")
