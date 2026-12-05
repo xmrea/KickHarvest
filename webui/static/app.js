@@ -618,7 +618,7 @@ function renderProfile() {
     if (p.username) {
         titleRow.appendChild(el('span', { class: 'profile-username' }, p.username));
     }
-    titleRow.appendChild(el('span', {}, t('main.profile.level', { level: p.level })));
+    titleRow.appendChild(el('span', { class: 'profile-level' }, t('main.profile.level', { level: p.level })));
     if (p.streak != null) {
         titleRow.appendChild(el('span', { class: 'profile-streak' }, '🔥 ' + t('main.profile.streak', { days: p.streak })));
     }
