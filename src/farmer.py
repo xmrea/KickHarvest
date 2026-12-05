@@ -593,11 +593,17 @@ class Farmer:
                             if cid in by_id and cid not in excluded and _has_work(by_id[cid])
                         ]
                         if new_queue != queue:
+                            removed_ids = {cid for cid in queue if cid not in new_queue}
                             for cid in queue:
                                 if cid not in new_queue:
                                     name = (by_id.get(cid) or {}).get("name") or cid[:12]
                                     state.log(f"Queued campaign finished/ended: {name} — moving on.")
-                            config.save_runtime_settings_fields({"campaign_queue": new_queue})
+                            config.update_runtime_settings(
+                                lambda s: s.__setitem__(
+                                    "campaign_queue",
+                                    [cid for cid in config._clean_id_list(s.get("campaign_queue")) if cid not in removed_ids],
+                                )
+                            )
                             self._settings_cache = None
                             if not new_queue:
                                 state.log("Campaign queue completed — returning to Smart Priority.")
@@ -620,6 +626,9 @@ class Farmer:
                                 except asyncio.CancelledError:
                                     pass
                                 self._claim_task = None
+                            continue
+                        if state.switch_requested:
+                            state.clear_switch()
                             continue
 
                     # ── 2) No Campaigns Left -> Followed Channels Fallback ──────
@@ -724,6 +733,8 @@ class Farmer:
         stalled = {u.lower() for u in self._get_excluded_streamers()}
 
         for username in state.get_priorities():
+            if state.stop_signal or state.switch_requested:
+                return None
             if username.lower() in stalled:
                 continue
             try:
@@ -746,11 +757,17 @@ class Farmer:
         fallback_team = None
 
         for entry in specific:
+            if state.stop_signal or state.switch_requested:
+                return None
+            if str(entry["campaign"].get("id") or "") in set(config.get_excluded_campaigns()):
+                continue
             team_channels = sorted(
                 entry["channels"],
                 key=lambda u: (0 if u.lower() in pri_rank else 1, pri_rank.get(u.lower(), 999999)),
             )
             for username in team_channels:
+                if state.stop_signal or state.switch_requested:
+                    return None
                 try:
                     data = await _run_sync(
                         self.client._request,
@@ -765,6 +782,8 @@ class Farmer:
                             "expected_category_id": (entry["campaign"].get("category") or {}).get("id"),
                         }
                         target.update(_campaign_target_fields(entry["campaign"]))
+                        if str(target.get("campaign_id") or "") in set(config.get_excluded_campaigns()):
+                            break
                         if username.lower() in stalled:
                             if fallback_team is None:
                                 fallback_team = target
@@ -775,46 +794,57 @@ class Farmer:
                     continue
 
         if fallback_team is not None:
-            state.log(f"Found Team streamer: {fallback_team['username']} (live) → {fallback_team['campaign_name']}")
-            return fallback_team
+            if str(fallback_team.get("campaign_id") or "") not in set(config.get_excluded_campaigns()):
+                state.log(f"Found Team streamer: {fallback_team['username']} (live) → {fallback_team['campaign_name']}")
+                return fallback_team
 
         if general:
-            cat_id = str(general[0]["campaign"].get("category", {}).get("id", ""))
-            cat_name = general[0]["campaign"].get("category", {}).get("name", "Unknown")
-            if cat_id:
-                target = await self._find_followed_for_category(cookies, cat_name, stalled)
-                if target:
-                    state.log(f"Found followed streamer for {cat_name}: {target['username']}")
-                else:
-                    if specific:
-                        state.log(f"No Team streamers live, falling back to random {cat_name} streamer")
+            if state.stop_signal or state.switch_requested:
+                return None
+            if str(general[0]["campaign"].get("id") or "") not in set(config.get_excluded_campaigns()):
+                cat_id = str(general[0]["campaign"].get("category", {}).get("id", ""))
+                cat_name = general[0]["campaign"].get("category", {}).get("name", "Unknown")
+                if cat_id:
+                    target = await self._find_followed_for_category(cookies, cat_name, stalled)
+                    if target:
+                        state.log(f"Found followed streamer for {cat_name}: {target['username']}")
                     else:
-                        state.log(f"Searching random {cat_name} streamer...")
-                    target = await _run_sync(self.client.get_random_stream, cat_id, list(stalled))
-                if target:
-                    target.update(_campaign_target_fields(general[0]["campaign"]))
-                    target["campaign_name"] = general[0]["name"]
-                    target["is_campaign_channel"] = False
-                    target["expected_category_id"] = cat_id
-                    return target
+                        if specific:
+                            state.log(f"No Team streamers live, falling back to random {cat_name} streamer")
+                        else:
+                            state.log(f"Searching random {cat_name} streamer...")
+                        target = await _run_sync(self.client.get_random_stream, cat_id, list(stalled))
+                    if target:
+                        target.update(_campaign_target_fields(general[0]["campaign"]))
+                        target["campaign_name"] = general[0]["name"]
+                        target["is_campaign_channel"] = False
+                        target["expected_category_id"] = cat_id
+                        return target
 
         if campaigns:
-            cat_id = str(campaigns[0].get("category", {}).get("id", ""))
-            cat_name = campaigns[0].get("category", {}).get("name", "")
-            if cat_id:
-                target = await self._find_followed_for_category(cookies, cat_name, stalled)
-                if not target:
-                    target = await _run_sync(self.client.get_random_stream, cat_id, list(stalled))
-                if target:
-                    target.update(_campaign_target_fields(campaigns[0]))
-                    target["campaign_name"] = campaigns[0].get("name") or "Fallback"
-                    target["is_campaign_channel"] = False
-                    target["expected_category_id"] = cat_id
-                    return target
+            if state.stop_signal or state.switch_requested:
+                return None
+            if str(campaigns[0].get("id") or "") not in set(config.get_excluded_campaigns()):
+                cat_id = str(campaigns[0].get("category", {}).get("id", ""))
+                cat_name = campaigns[0].get("category", {}).get("name", "")
+                if cat_id:
+                    target = await self._find_followed_for_category(cookies, cat_name, stalled)
+                    if not target:
+                        target = await _run_sync(self.client.get_random_stream, cat_id, list(stalled))
+                    if target:
+                        target.update(_campaign_target_fields(campaigns[0]))
+                        target["campaign_name"] = campaigns[0].get("name") or "Fallback"
+                        target["is_campaign_channel"] = False
+                        target["expected_category_id"] = cat_id
+                        return target
         return None
 
     async def _farm_stream(self, target, cookies, mode="campaign", periodic_cb=None, periodic_interval=240):
         username = target["username"]
+        if mode == "campaign" and target.get("campaign_id") and str(target["campaign_id"]) in set(config.get_excluded_campaigns()):
+            state.log("Campaign was excluded before stream connect — skipping.")
+            return
+
         is_campaign = target.get("is_campaign_channel", False)
         campaign_name = target.get("campaign_name", "Unknown")
 
