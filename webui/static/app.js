@@ -613,10 +613,10 @@ function renderProfile() {
     }
     const info = el('div', { class: 'profile-meta' });
     const titleRow = el('div', { class: 'profile-title-row' });
-    titleRow.appendChild(el('strong', {}, t('main.profile.level', { level: p.level })));
     if (p.username) {
         titleRow.appendChild(el('span', { class: 'profile-username' }, p.username));
     }
+    titleRow.appendChild(el('span', {}, t('main.profile.level', { level: p.level })));
     if (p.streak != null) {
         titleRow.appendChild(el('span', { class: 'profile-streak' }, '🔥 ' + t('main.profile.streak', { days: p.streak })));
     }
