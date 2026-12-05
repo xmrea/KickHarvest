@@ -6,22 +6,27 @@
 }
 
 :root {
-    --bg-primary: #1a1a2e;
-    --bg-secondary: #16213e;
-    --bg-panel: #1a1a2e;
-    --bg-tertiary: #0f3460;
-    --text-primary: #e0e0e0;
-    --text-secondary: #a0a0a0;
-    --border-color: #2a2a4a;
-    --accent-color: #00c853;       /* Kick green */
-    --accent-hover: #00b848;
+    --bg-primary: #181a1b;
+    --bg-secondary: #1e2021;
+    --bg-panel: #181a1b;
+    --bg-tertiary: #26292b;
+    --text-primary: #c8c3bc;
+    --text-secondary: #9a9389;
+    --border-color: #3a3e41;
+    --accent-color: #50ff8f;       /* Kick green (text & borders) */
+    --accent-hover: #00ca49;
+    --accent-bg: #008e33;          /* Filled green buttons & active tabs */
+    --accent-border: #00ca49;
+    --accent-on-bg: #e8e6e3;
     --accent-secondary: #9146ff;
-    --success-color: #00c853;
+    --success-color: #40ff8f;
     --warning-color: #ffa726;
-    --error-color: #f44336;
-    --progress-bg: #2a2a4a;
-    --hover-bg: #243356;
-    --secondary-bg: #1e2d4d;
+    --error-color: #ff6464;
+    --progress-bg: #2a2d2f;
+    --hover-bg: #26292b;
+    --secondary-bg: #1e2021;
+    --console-bg: #0a0a15;
+    --console-text: #b6b0a6;
 }
 
 /* Light mode overrides (when dark-mode class is NOT on body) */
@@ -35,9 +40,16 @@ body:not(.dark-mode) {
     --border-color: #dddddd;
     --accent-color: #00b140;
     --accent-hover: #009933;
+    --accent-bg: #00b140;
+    --accent-border: #009933;
+    --accent-on-bg: #000000;
+    --success-color: #00c853;
+    --error-color: #f44336;
     --progress-bg: #e0e0e0;
     --hover-bg: #f0f0f0;
     --secondary-bg: #f5f5f5;
+    --console-bg: #0d0d1a;
+    --console-text: #b0b0b0;
 }
 
 body {
@@ -55,7 +67,7 @@ body {
 
 /* ==================== Header ==================== */
 header {
-    background: var(--bg-panel);
+    background: var(--bg-secondary);
     border: 1px solid var(--border-color);
     border-radius: 8px;
     padding: 20px;
@@ -114,13 +126,13 @@ header h1 {
 }
 
 .language-selector select:hover {
-    border-color: var(--accent-color);
+    border-color: var(--accent-border);
 }
 
 .language-selector select:focus {
     outline: none;
-    border-color: var(--accent-color);
-    box-shadow: 0 0 0 2px rgba(83, 255, 77, 0.2);
+    border-color: var(--accent-border);
+    box-shadow: 0 0 0 2px rgba(0, 202, 73, 0.25);
 }
 
 .status-bar {
@@ -185,9 +197,9 @@ header h1 {
 }
 
 .tab-button.active {
-    background: var(--accent-color);
-    color: #000;
-    border-color: var(--accent-color);
+    background: var(--accent-bg);
+    color: var(--accent-on-bg);
+    border-color: var(--accent-border);
     font-weight: bold;
 }
 
@@ -265,14 +277,14 @@ header h1 {
 
 .cookie-status.valid {
     color: var(--success-color);
-    background: rgba(83, 255, 77, 0.1);
-    border: 1px solid rgba(83, 255, 77, 0.3);
+    background: rgba(43, 158, 0, 0.1);
+    border: 1px solid rgba(5, 155, 0, 0.3);
 }
 
 .cookie-status.invalid {
     color: var(--error-color);
-    background: rgba(244, 67, 54, 0.1);
-    border: 1px solid rgba(244, 67, 54, 0.3);
+    background: rgba(169, 20, 9, 0.12);
+    border: 1px solid rgba(157, 19, 9, 0.4);
 }
 
 .cookie-actions {
@@ -304,12 +316,12 @@ header h1 {
 
 .progress-fill {
     height: 100%;
-    background: linear-gradient(90deg, var(--accent-color), #00e676);
+    background: linear-gradient(90deg, var(--accent-bg), #00e676);
     transition: width 0.3s ease;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #000;
+    color: var(--accent-on-bg);
     font-weight: bold;
     font-size: 13px;
 }
@@ -331,11 +343,11 @@ header h1 {
     overflow-y: auto;
     font-family: 'Courier New', Consolas, monospace;
     font-size: 12px;
-    background: #0d0d1a;
+    background: var(--console-bg);
     border: 1px solid var(--border-color);
     border-radius: 4px;
     padding: 10px;
-    color: #b0b0b0;
+    color: var(--console-text);
 }
 
 .console-output div {
@@ -361,16 +373,16 @@ header h1 {
 }
 
 .channel-item:hover {
-    border-color: var(--accent-color);
+    border-color: var(--accent-border);
 }
 
 .channel-item.watching {
-    border: 2px solid var(--success-color);
-    background: rgba(83, 255, 77, 0.05);
+    border: 2px solid #00c351;
+    background: rgba(43, 158, 0, 0.05);
 }
 
 .channel-item.online {
-    border-left: 4px solid var(--success-color);
+    border-left: 4px solid #00c351;
 }
 
 .channel-item.offline {
@@ -446,8 +458,8 @@ header h1 {
 .watch-btn {
     padding: 5px 12px;
     border-radius: 5px;
-    border: 1px solid var(--accent-color);
-    background: rgba(0, 200, 83, 0.14);
+    border: 1px solid var(--accent-border);
+    background: rgba(43, 158, 0, 0.12);
     color: var(--accent-color);
     font-size: 12px;
     font-weight: 600;
@@ -457,19 +469,19 @@ header h1 {
 }
 
 .watch-btn:hover {
-    background: var(--accent-color);
-    color: #000;
+    background: var(--accent-bg);
+    color: var(--accent-on-bg);
 }
 
 .watch-btn.leave {
-    border-color: rgba(244, 67, 54, 0.6);
-    background: rgba(244, 67, 54, 0.16);
-    color: #ff6b6b;
+    border-color: rgba(157, 19, 9, 0.5);
+    background: rgba(169, 20, 9, 0.16);
+    color: var(--error-color);
 }
 
 .watch-btn.leave:hover {
-    background: #f44336;
-    color: #fff;
+    background: #a91409;
+    color: #e8e6e3;
 }
 
 /* ==================== Inventory Filters ==================== */
@@ -506,7 +518,7 @@ header h1 {
     cursor: pointer;
     width: 16px;
     height: 16px;
-    accent-color: var(--accent-color);
+    accent-color: var(--accent-bg);
 }
 
 .filter-checkbox span {
@@ -539,8 +551,8 @@ header h1 {
     align-items: center;
     gap: 6px;
     padding: 4px 8px;
-    background: var(--accent-color);
-    color: #000;
+    background: var(--accent-bg);
+    color: var(--accent-on-bg);
     border-radius: 16px;
     font-size: 13px;
     font-weight: 500;
@@ -558,7 +570,7 @@ header h1 {
 .game-tag-remove {
     background: none;
     border: none;
-    color: #000;
+    color: var(--accent-on-bg);
     font-size: 18px;
     line-height: 1;
     cursor: pointer;
@@ -574,7 +586,7 @@ header h1 {
 }
 
 .game-tag-remove:hover {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.2);
 }
 
 #inventory-game-search {
@@ -627,7 +639,7 @@ header h1 {
     width: 16px;
     height: 16px;
     margin: 0;
-    accent-color: var(--accent-color);
+    accent-color: var(--accent-bg);
 }
 
 .dropdown-item label {
@@ -715,9 +727,9 @@ header h1 {
 }
 
 .campaign-badge.active {
-    background: rgba(83, 255, 77, 0.15);
+    background: rgba(43, 158, 0, 0.12);
     color: var(--success-color);
-    border: 1px solid rgba(83, 255, 77, 0.3);
+    border: 1px solid rgba(5, 155, 0, 0.35);
 }
 
 .campaign-badge.upcoming {
@@ -727,21 +739,21 @@ header h1 {
 }
 
 .campaign-badge.expired {
-    background: rgba(244, 67, 54, 0.15);
+    background: rgba(169, 20, 9, 0.12);
     color: var(--error-color);
-    border: 1px solid rgba(244, 67, 54, 0.3);
+    border: 1px solid rgba(157, 19, 9, 0.4);
 }
 
 .campaign-badge.excluded {
-    background: rgba(244, 67, 54, 0.15);
-    color: #ff6b6b;
-    border: 1px solid rgba(244, 67, 54, 0.35);
+    background: rgba(169, 20, 9, 0.12);
+    color: var(--error-color);
+    border: 1px solid rgba(157, 19, 9, 0.4);
 }
 
 .campaign-badge.finished {
-    background: rgba(83, 255, 77, 0.15);
+    background: rgba(43, 158, 0, 0.12);
     color: var(--success-color);
-    border: 1px solid rgba(83, 255, 77, 0.35);
+    border: 1px solid rgba(5, 155, 0, 0.35);
 }
 
 .campaign-status {
@@ -771,7 +783,7 @@ header h1 {
 }
 
 .drop-item.claimed {
-    border-left-color: var(--success-color);
+    border-left-color: #00c351;
     opacity: 0.7;
 }
 
@@ -784,9 +796,9 @@ header h1 {
 
 .claim-btn {
     padding: 6px 14px;
-    background: var(--accent-color);
-    color: #000;
-    border: none;
+    background: var(--accent-bg);
+    color: var(--accent-on-bg);
+    border: 1px solid var(--accent-border);
     border-radius: 4px;
     cursor: pointer;
     font-size: 13px;
@@ -806,9 +818,9 @@ header h1 {
 .exclude-btn {
     padding: 4px 10px;
     border-radius: 5px;
-    border: 1px solid rgba(244, 67, 54, 0.4);
-    background: rgba(244, 67, 54, 0.12);
-    color: #ff6b6b;
+    border: 1px solid rgba(157, 19, 9, 0.4);
+    background: rgba(169, 20, 9, 0.12);
+    color: var(--error-color);
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
@@ -817,18 +829,18 @@ header h1 {
 }
 
 .exclude-btn:hover {
-    background: rgba(244, 67, 54, 0.25);
+    background: rgba(169, 20, 9, 0.25);
 }
 
 .exclude-btn.is-excluded {
-    border-color: var(--accent-color);
-    background: rgba(0, 200, 83, 0.14);
+    border-color: var(--accent-border);
+    background: rgba(43, 158, 0, 0.12);
     color: var(--accent-color);
 }
 
 .exclude-btn.is-excluded:hover {
-    background: var(--accent-color);
-    color: #000;
+    background: var(--accent-bg);
+    color: var(--accent-on-bg);
 }
 
 /* ==================== Settings ==================== */
@@ -858,7 +870,7 @@ header h1 {
 
 .settings-section input[type="checkbox"] {
     margin-right: 8px;
-    accent-color: var(--accent-color);
+    accent-color: var(--accent-bg);
 }
 
 .settings-section select,
@@ -896,9 +908,9 @@ header h1 {
 }
 
 .small-btn:hover {
-    background: var(--accent-color);
-    color: #000;
-    border-color: var(--accent-color);
+    background: var(--accent-bg);
+    color: var(--accent-on-bg);
+    border-color: var(--accent-border);
 }
 
 .action-button {
@@ -913,9 +925,9 @@ header h1 {
 }
 
 .action-button.primary {
-    background: var(--accent-color);
-    color: #000;
-    border-color: var(--accent-color);
+    background: var(--accent-bg);
+    color: var(--accent-on-bg);
+    border-color: var(--accent-border);
     font-weight: bold;
 }
 
@@ -982,7 +994,7 @@ header h1 {
 }
 
 .followed-item.clickable:hover {
-    border-color: var(--accent-color);
+    border-color: var(--accent-border);
 }
 
 .followed-item-left {
@@ -1004,7 +1016,7 @@ header h1 {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--accent-color);
+    background: #00c351;
     flex-shrink: 0;
 }
 
@@ -1175,9 +1187,9 @@ header h1 {
 
 /* ==================== Smart Priority Additions ==================== */
 .campaign-badge.priority {
-    background: rgba(83, 252, 24, 0.15);
-    color: var(--accent-color, #53fc18);
-    border: 1px solid rgba(83, 252, 24, 0.3);
+    background: rgba(43, 158, 0, 0.12);
+    color: var(--accent-color);
+    border: 1px solid rgba(5, 155, 0, 0.35);
     font-size: 11px;
     padding: 2px 6px;
     border-radius: 4px;
@@ -1186,18 +1198,18 @@ header h1 {
 
 .campaign-channels {
     font-size: 12px;
-    color: var(--text-secondary, #adadb8);
+    color: var(--text-secondary);
     padding: 6px 15px 0;
     opacity: 0.85;
 }
 
 .connected.watching {
-    color: var(--accent-color, #53fc18);
+    color: var(--accent-color);
     font-weight: 600;
 }
 
 .disconnected {
-    color: var(--error-color, #f44336);
+    color: var(--error-color);
 }
 
 /* ==================== Proxy & Cookies ==================== */
@@ -1212,17 +1224,17 @@ header h1 {
     flex: 1;
     margin-left: 0;
     padding: 8px 12px;
-    background: var(--bg-secondary, #18181b);
-    border: 1px solid var(--border-color, #2f2f35);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
     border-radius: 6px;
-    color: var(--text-primary, #efeff1);
+    color: var(--text-primary);
     font-size: 13px;
     font-family: monospace;
 }
 
 .proxy-row input[type="text"]:focus {
     outline: none;
-    border-color: var(--accent-color, #53fc18);
+    border-color: var(--accent-border);
 }
 
 .setting-row {
@@ -1233,10 +1245,10 @@ header h1 {
     width: 100%;
     margin-top: 10px;
     padding: 8px 12px;
-    background: var(--bg-secondary, #18181b);
-    border: 1px solid var(--border-color, #2f2f35);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
     border-radius: 6px;
-    color: var(--text-primary, #efeff1);
+    color: var(--text-primary);
     font-size: 12px;
     font-family: monospace;
     resize: vertical;
@@ -1245,7 +1257,7 @@ header h1 {
 
 .cookies-textarea:focus {
     outline: none;
-    border-color: var(--accent-color, #53fc18);
+    border-color: var(--accent-border);
 }
 
 .cookies-actions {
@@ -1264,34 +1276,34 @@ header h1 {
 }
 
 .verify-result.success {
-    background: rgba(83, 252, 24, 0.1);
-    border: 1px solid rgba(83, 252, 24, 0.3);
-    color: #53fc18;
+    background: rgba(43, 158, 0, 0.1);
+    border: 1px solid rgba(5, 155, 0, 0.35);
+    color: var(--success-color);
 }
 
 .verify-result.error {
-    background: rgba(252, 83, 83, 0.1);
-    border: 1px solid rgba(252, 83, 83, 0.3);
-    color: #fc5353;
+    background: rgba(169, 20, 9, 0.12);
+    border: 1px solid rgba(157, 19, 9, 0.4);
+    color: var(--error-color);
 }
 
 .action-button.secondary {
-    background: var(--bg-secondary, #27272a);
-    border: 1px solid var(--border-color, #3f3f46);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
 }
 
 .action-button.secondary:hover {
-    background: var(--bg-tertiary, #3f3f46);
+    background: var(--bg-tertiary);
 }
 
 .action-button.danger {
-    background: rgba(252, 83, 83, 0.12);
-    border: 1px solid rgba(252, 83, 83, 0.35);
-    color: #fc5353;
+    background: rgba(169, 20, 9, 0.12);
+    border: 1px solid rgba(157, 19, 9, 0.4);
+    color: var(--error-color);
 }
 
 .action-button.danger:hover {
-    background: rgba(252, 83, 83, 0.22);
+    background: rgba(169, 20, 9, 0.25);
 }
 
 .action-button.secondary:disabled {
@@ -1364,7 +1376,7 @@ header h1 {
 
 .xp-fill {
     height: 100%;
-    background: linear-gradient(90deg, var(--accent-color), #00e676);
+    background: linear-gradient(90deg, var(--accent-bg), #00e676);
     transition: width 0.3s ease;
 }
 
@@ -1381,8 +1393,8 @@ header h1 {
     font-size: 12px;
     gap: 8px;
     align-items: center;
-    background: rgba(0, 200, 83, 0.12);
-    border: 1px solid rgba(0, 200, 83, 0.3);
+    background: rgba(43, 158, 0, 0.12);
+    border: 1px solid rgba(5, 155, 0, 0.35);
     color: var(--accent-color);
 }
 
@@ -1409,14 +1421,14 @@ header h1 {
 }
 
 .mine-camp-btn:hover {
-    border-color: var(--accent-color);
+    border-color: var(--accent-border);
     color: var(--accent-color);
 }
 
 .mine-camp-btn.active {
-    background: var(--accent-color);
-    border-color: var(--accent-color);
-    color: #000;
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: var(--accent-on-bg);
 }
 
 .daily-challenges-list {
@@ -1475,7 +1487,7 @@ header h1 {
 }
 
 .daily-ch-badge.claimed {
-    border-color: var(--accent-color);
+    border-color: var(--accent-border);
     color: var(--accent-color);
 }
 
@@ -1520,13 +1532,13 @@ header h1 {
 }
 
 .q-btn:hover:not(:disabled) {
-    background: rgba(0, 200, 83, 0.14);
+    background: rgba(43, 158, 0, 0.14);
     color: var(--accent-color);
 }
 
 .q-btn.q-remove:hover:not(:disabled) {
-    background: rgba(244, 67, 54, 0.16);
-    color: #ff6b6b;
+    background: rgba(169, 20, 9, 0.16);
+    color: var(--error-color);
 }
 
 .q-btn:disabled {
@@ -1549,12 +1561,12 @@ header h1 {
 }
 
 .pill-clear-btn:hover {
-    background: rgba(244, 67, 54, 0.18);
-    color: #ff6b6b;
+    background: rgba(169, 20, 9, 0.18);
+    color: var(--error-color);
 }
 
 .mine-camp-btn.queued {
-    border-color: var(--accent-color);
+    border-color: var(--accent-border);
     color: var(--accent-color);
 }
 
@@ -1614,7 +1626,7 @@ header h1 {
 }
 
 .home-camp-item.is-current {
-    border-color: var(--accent-color);
+    border-color: var(--accent-border);
 }
 
 .home-camp-left {
@@ -1659,7 +1671,7 @@ header h1 {
 }
 
 .home-badge-chip.done {
-    border-color: var(--accent-color);
+    border-color: var(--accent-border);
     color: var(--accent-color);
 }
 
@@ -1688,7 +1700,7 @@ header h1 {
     font-weight: bold;
     padding: 2px 6px;
     border-radius: 4px;
-    background: rgba(0, 200, 83, 0.15);
+    background: rgba(43, 158, 0, 0.12);
     color: var(--accent-color);
 }
 
