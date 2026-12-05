@@ -1,6 +1,6 @@
 <p align="center">
-  <h1 align="center">KickHarvest</h1>
-  <p align="center">Fork of <a href="https://github.com/DevDocc/KickHarvest">DevDocc/KickHarvest</a> (upstream: <a href="https://github.com/Ab-code520/kick-miner-pro">kick-miner-pro</a>) — AFK Kick.com drop, XP &amp; followed-channel farmer with campaign queue, exclusion, priority watch order, and daily rewards</p>
+  <h1 align="center"><img src="webui/static/favicon.svg" alt="" width="32" height="32"> KickHarvest</h1>
+  <p align="center">Fork of <a href="https://github.com/DevDocc/KickHarvest">DevDocc/KickHarvest</a> (upstream: <a href="https://github.com/Ab-code520/kick-miner-pro">kick-miner-pro</a>) — AFK Kick.com drop, XP &amp; followed-channel farmer with campaign queue, exclusion, priority watch order, followed-only mode, and daily rewards</p>
 </p>
 
 <p align="center">
@@ -9,13 +9,13 @@
 
 ---
 
-## What Changed From Upstream
+## What Changed
 
-- 🎯 **Campaign Queue &amp; Exclude** — Mine This / + Queue ordering, plus an **Exclude** toggle to ignore unwanted campaigns (hidden from Main and skipped by the farmer)
-- ⭐ **Followed Channels Priority &amp; Fallback** — Fetch and rank your followed channels in Settings (`#1, #2, #3...`); when no active drop campaigns remain, automatically watches your highest-priority live followed channel while still checking for new campaigns and claiming daily/weekly rewards
-- 📺 **Live Watch Override (`Watch` / `Leave`)** — Lists currently live followed channels with their game/category in **Main → Channels**; click **Watch** to temporarily watch any streamer until they go offline or you click **Leave**
+- 🎯 **Campaign Queue, Exclude &amp; Completion** — Mine This / + Queue ordering, an **Exclude** toggle to ignore unwanted campaigns (hidden from Main and skipped by the farmer), and automatic **Finished** marking/dimming once watch time is complete
+- ⭐ **Followed Channels Priority, Fallback &amp; Followed-Only Mode** — Fetch and rank your followed channels in Settings (`#1, #2, #3...`); automatically watch your highest-priority live followed channel when no drop campaigns remain, or enable **Followed channels only** in Settings to skip drop campaigns completely while still auto-claiming daily/weekly rewards
+- 📺 **Live Watch Override (`Watch` / `Leave`)** — Lists currently live followed channels with their game/category in **Main → Channels**; click **Watch** to stay on any streamer until they go offline or you click **Leave** (uninterrupted by new drop campaigns)
 - 🔁 **Auto-switch on offline / category change** — Checks the active streamer every 2 minutes via Kick's channel API and switches automatically if they go offline or change game
-- ⚡ **UI &amp; Resource Improvements** — Dedicated **My Profile** panel, instant optimistic UI updates in Inventory, optimization, EN/TR/ZH localization
+- 🎨 **UI, Images &amp; Theme Improvements** — Dedicated **My Profile** panel, drop reward thumbnails in both Main &amp; Inventory, neutral charcoal dark theme, working category search filter, instant optimistic UI updates, and EN/TR/ZH localization
 - 🐳 **Docker &amp; Render Ready** — Run locally/on VPS via `docker-compose.yml` (`127.0.0.1:3200`) or deploy directly via `Dockerfile` (e.g. Render.com)
 
 ---
@@ -73,25 +73,24 @@ KickHarvest/
 │   └── web/app.py     # Flask API
 ├── webui/
 │   ├── templates/     # HTML
-│   └── static/        # JS/CSS + i18n/{en,tr,zh}.json
+│   └── static/        # JS/CSS/SVG + i18n/{en,tr,zh}.json
 ├── Dockerfile
 └── requirements.txt
 ```
 
 ## Changelog
 
-### v1.2.0 (xmrea fork)
+### v1.3.0 (xmrea fork)
 
-  - ✨ Campaign Exclude button in Inventory (hidden from Main & skipped by
-    farmer)
-  - ✨ Followed Channels Priority in Settings with one-time cached fetch &
-    priority ordering
-  - ✨ Followed Fallback when no drop campaigns are active (continues scanning
-    for new campaigns & claiming challenges)
-  - ✨ Live followed channels in Main → Channels with Watch / Leave toggle &
-    category display
-  - 🎨 Split Cookie Status and My Profile into separate panels
-  - ⚡ Instant optimistic UI updates and optimization
+  - ✨ Campaign Queue & Exclude toggle in Inventory (hidden from Main & skipped by farmer)
+  - ✨ Followed Channels Priority in Settings with one-time cached fetch & priority ordering
+  - ✨ Followed Fallback when no drop campaigns remain (continues scanning for new campaigns & claiming challenges)
+  - ✨ Followed Channels Only mode in Settings to skip drop campaigns and watch live followed channels by priority (stays idle when none are live) while still auto-claiming daily/weekly rewards
+  - 📺 Live followed channels in Main → Channels with Watch / Leave override (uninterrupted by new drop campaigns until offline or Leave)
+  - 🖼️ Fixed drop reward image loading and added reward thumbnails to drop cards in Inventory
+  - ✅ Completed campaigns hidden from Main's Active Campaigns list, dimmed in Inventory, and marked as Finished
+  - 🎨 Split Cookie Status and My Profile panels, neutral charcoal dark theme, and improved responsive layout
+  - ⚡ Instant optimistic UI updates, fixed Inventory category search filtering, and clean profile/campaign reset when clearing cookies
 
 ### v1.0.3
 
