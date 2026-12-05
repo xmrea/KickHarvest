@@ -273,10 +273,10 @@ def create_app():
     @app.route("/api/version")
     def version():
         return jsonify({
-            "current_version": "KickHarvest | xmrea fork - v1.2.0",
+            "current_version": "KickHarvest (xmrea fork v1.2)",
             "latest_version": None,
             "update_available": False,
-            "download_url": "https://github.com/xmrea/KickHarvest/",
+            "download_url": "https://github.com/DevDocc/KickHarvest",
         })
 
     @app.route("/api/status")
@@ -635,16 +635,26 @@ def create_app():
     def api_mine_campaign():
         data = request.get_json(force=True)
         cid = str(data.get("campaign_id") or "").strip()
-        queue = config.get_campaign_queue()
-        excluded = config.get_excluded_campaigns()
         if cid:
-            queue = [cid] + [q for q in queue if q != cid]
-            excluded = [x for x in excluded if x != cid]
             farmer.clear_watch_override()
-        else:
-            queue = []
+
+        result = {}
+
+        def _mutate(s):
+            queue = config._clean_id_list(s.get("campaign_queue"))
+            excluded = config._clean_id_list(s.get("excluded_campaigns"))
+            if cid:
+                queue = [cid] + [q for q in queue if q != cid]
+                excluded = [x for x in excluded if x != cid]
+            else:
+                queue = []
+            s["campaign_queue"] = queue
+            s["excluded_campaigns"] = excluded
+            result["queue"] = queue
+            result["excluded"] = excluded
+
         try:
-            save_settings({"campaign_queue": queue, "excluded_campaigns": excluded})
+            config.update_runtime_settings(_mutate)
         except Exception as e:
             return jsonify({"error": f"Failed to save settings: {e}"}), 500
         farmer._settings_cache = None
@@ -653,7 +663,7 @@ def create_app():
             state.request_switch()
         elif _cookies_exist():
             run_async(farmer.run())
-        return jsonify({"ok": True, "campaign_queue": queue, "excluded_campaigns": excluded})
+        return jsonify({"ok": True, "campaign_queue": result["queue"], "excluded_campaigns": result["excluded"]})
 
     @app.route("/api/queue", methods=["POST"])
     def api_queue():
@@ -661,43 +671,52 @@ def create_app():
         action = str(data.get("action") or "").strip().lower()
         cid = str(data.get("campaign_id") or "").strip()
         direction = str(data.get("direction") or "").strip().lower()
-
-        queue = config.get_campaign_queue()
-        excluded = config.get_excluded_campaigns()
-        old_head = queue[0] if queue else ""
-
-        if action == "add" and cid:
-            if cid not in queue:
-                queue.append(cid)
-            excluded = [x for x in excluded if x != cid]
-        elif action == "remove" and cid:
-            queue = [q for q in queue if q != cid]
-        elif action == "move" and cid in queue:
-            idx = queue.index(cid)
-            if direction == "up" and idx > 0:
-                queue[idx - 1], queue[idx] = queue[idx], queue[idx - 1]
-            elif direction == "down" and idx < len(queue) - 1:
-                queue[idx + 1], queue[idx] = queue[idx], queue[idx + 1]
-        elif action == "clear":
-            queue = []
-        else:
+        if action not in ("add", "remove", "move", "clear") or (action in ("add", "remove", "move") and not cid):
             return jsonify({"error": "Invalid queue action"}), 400
 
-        new_head = queue[0] if queue else ""
+        result = {}
+
+        def _mutate(s):
+            queue = config._clean_id_list(s.get("campaign_queue"))
+            excluded = config._clean_id_list(s.get("excluded_campaigns"))
+            old_head = queue[0] if queue else ""
+
+            if action == "add":
+                if cid not in queue:
+                    queue.append(cid)
+                excluded = [x for x in excluded if x != cid]
+            elif action == "remove":
+                queue = [q for q in queue if q != cid]
+            elif action == "move" and cid in queue:
+                idx = queue.index(cid)
+                if direction == "up" and idx > 0:
+                    queue[idx - 1], queue[idx] = queue[idx], queue[idx - 1]
+                elif direction == "down" and idx < len(queue) - 1:
+                    queue[idx + 1], queue[idx] = queue[idx], queue[idx + 1]
+            elif action == "clear":
+                queue = []
+
+            s["campaign_queue"] = queue
+            s["excluded_campaigns"] = excluded
+            result["queue"] = queue
+            result["excluded"] = excluded
+            result["old_head"] = old_head
+            result["new_head"] = queue[0] if queue else ""
+
         try:
-            save_settings({"campaign_queue": queue, "excluded_campaigns": excluded})
+            config.update_runtime_settings(_mutate)
         except Exception as e:
             return jsonify({"error": f"Failed to save queue: {e}"}), 500
         farmer._settings_cache = None
 
-        if new_head != old_head:
-            if new_head:
+        if result["new_head"] != result["old_head"]:
+            if result["new_head"]:
                 farmer.clear_watch_override()
             if farmer.is_running:
                 state.request_switch()
-            elif new_head and _cookies_exist():
+            elif result["new_head"] and _cookies_exist():
                 run_async(farmer.run())
-        return jsonify({"ok": True, "campaign_queue": queue, "excluded_campaigns": excluded})
+        return jsonify({"ok": True, "campaign_queue": result["queue"], "excluded_campaigns": result["excluded"]})
 
     @app.route("/api/exclude_campaign", methods=["POST"])
     def api_exclude_campaign():
@@ -707,32 +726,41 @@ def create_app():
             return jsonify({"error": "campaign_id required"}), 400
         exclude = bool(data.get("exclude", True))
 
-        excluded = config.get_excluded_campaigns()
-        queue = config.get_campaign_queue()
-        if exclude:
-            if cid not in excluded:
-                excluded.append(cid)
-            queue = [q for q in queue if q != cid]
-        else:
-            excluded = [x for x in excluded if x != cid]
+        result = {}
+
+        def _mutate(s):
+            excluded = config._clean_id_list(s.get("excluded_campaigns"))
+            queue = config._clean_id_list(s.get("campaign_queue"))
+            if exclude:
+                if cid not in excluded:
+                    excluded.append(cid)
+                queue = [q for q in queue if q != cid]
+            else:
+                excluded = [x for x in excluded if x != cid]
+            s["excluded_campaigns"] = excluded
+            s["campaign_queue"] = queue
+            result["excluded"] = excluded
+            result["queue"] = queue
 
         try:
-            save_settings({"excluded_campaigns": excluded, "campaign_queue": queue})
+            config.update_runtime_settings(_mutate)
         except Exception as e:
             return jsonify({"error": f"Failed to save excluded campaigns: {e}"}), 500
         farmer._settings_cache = None
 
-        if exclude and farmer.is_running and str(farmer._active_campaign_id or "") == cid:
-            state.log("Active campaign excluded — switching...")
-            state.request_switch()
+        if exclude and farmer.is_running:
+            if str(farmer._active_campaign_id or "") == cid or (
+                farmer._active_campaign_id is None and farmer.watch_mode not in ("followed_fallback", "watch_override")
+            ):
+                state.log("Active campaign excluded — switching...")
+                state.request_switch()
         elif not exclude:
             if not farmer.is_running and _cookies_exist():
                 run_async(farmer.run())
             elif farmer.is_running and farmer.watch_mode == "followed_fallback":
                 state.request_switch()
 
-        return jsonify({"ok": True, "excluded_campaigns": excluded, "campaign_queue": queue})
-
+        return jsonify({"ok": True, "excluded_campaigns": result["excluded"], "campaign_queue": result["queue"]})
 
     # ── Followed Channels Endpoints ──────────────────────────────
 
@@ -774,26 +802,31 @@ def create_app():
         action = str(data.get("action") or "").strip().lower()
         slug = str(data.get("slug") or "").strip().lower()
         direction = str(data.get("direction") or "").strip().lower()
-
-        priority = config.get_followed_priority()
-        if action == "add" and slug:
-            if slug not in priority:
-                priority.append(slug)
-        elif action == "remove" and slug:
-            priority = [s for s in priority if s != slug]
-        elif action == "move" and slug in priority:
-            idx = priority.index(slug)
-            if direction == "up" and idx > 0:
-                priority[idx - 1], priority[idx] = priority[idx], priority[idx - 1]
-            elif direction == "down" and idx < len(priority) - 1:
-                priority[idx + 1], priority[idx] = priority[idx], priority[idx + 1]
-        elif action == "clear":
-            priority = []
-        else:
+        if action not in ("add", "remove", "move", "clear") or (action in ("add", "remove", "move") and not slug):
             return jsonify({"error": "Invalid action"}), 400
 
+        result = {}
+
+        def _mutate(s):
+            priority = config._clean_id_list(s.get("followed_priority"), lowercase=True)
+            if action == "add":
+                if slug not in priority:
+                    priority.append(slug)
+            elif action == "remove":
+                priority = [x for x in priority if x != slug]
+            elif action == "move" and slug in priority:
+                idx = priority.index(slug)
+                if direction == "up" and idx > 0:
+                    priority[idx - 1], priority[idx] = priority[idx], priority[idx - 1]
+                elif direction == "down" and idx < len(priority) - 1:
+                    priority[idx + 1], priority[idx] = priority[idx], priority[idx + 1]
+            elif action == "clear":
+                priority = []
+            s["followed_priority"] = priority
+            result["priority"] = priority
+
         try:
-            save_settings({"followed_priority": priority})
+            config.update_runtime_settings(_mutate)
         except Exception as e:
             return jsonify({"error": f"Failed to save followed priority: {e}"}), 500
         farmer._settings_cache = None
@@ -801,7 +834,7 @@ def create_app():
         if farmer.is_running and farmer.watch_mode == "followed_fallback":
             state.request_switch()
 
-        return jsonify({"ok": True, "followed_priority": priority})
+        return jsonify({"ok": True, "followed_priority": result["priority"]})
 
     @app.route("/api/followed/live")
     def api_followed_live():
