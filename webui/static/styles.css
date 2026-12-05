@@ -1093,10 +1093,6 @@ header h1 {
     flex-wrap: wrap;
 }
 
-.footer-version span {
-    color: var(--text-secondary);
-}
-
 #current-version {
     font-weight: 500;
     color: var(--text-primary);
