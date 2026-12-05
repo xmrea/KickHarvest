@@ -51,6 +51,7 @@
   "inv.status.active": "Active",
   "inv.status.upcoming": "Upcoming",
   "inv.status.expired": "Expired",
+  "inv.status.finished": "Finished",
   "inv.ends": "Ends: {time}",
   "inv.starts": "Starts: {time}",
   "inv.progress_unit": "{current} / {required} min ({pct}%)",
