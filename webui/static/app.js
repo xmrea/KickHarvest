@@ -74,7 +74,9 @@ function imgUrl(url) {
     if (!url) return '';
     if (url.startsWith('/api/')) return url;
     if (url.startsWith('http')) return '/api/image_proxy?url=' + encodeURIComponent(url);
-    return '/api/image_proxy?url=' + encodeURIComponent('https://files.kick.com/' + url.replace(/^\//, ''));
+    const clean = url.replace(/^\//, '');
+    const base = clean.startsWith('drops/') ? 'https://ext.cdn.kick.com/' : 'https://files.kick.com/';
+    return '/api/image_proxy?url=' + encodeURIComponent(base + clean);
 }
 
 function makeImg(src, alt, cls) {
@@ -1299,16 +1301,25 @@ function renderInventory() {
             rh.appendChild(el('strong', {}, r.name));
             item.appendChild(rh);
 
+            const body = el('div', { class: 'drop-item-body' });
+            if (r.image_url) {
+                const thumb = makeImg(r.image_url, r.name, 'drop-item-thumb');
+                if (thumb) body.appendChild(thumb);
+            }
+
+            const info = el('div', { class: 'drop-item-info' });
             const campUnits = camp.progress_units || 0;
             const effectiveProgress = r.claimed ? r.required_units : Math.min(campUnits, r.required_units || 0);
             const pct = r.required_units ? Math.min(100, Math.round((effectiveProgress / r.required_units) * 100)) : 0;
             const bar = el('div', { class: 'progress-bar' });
             bar.appendChild(el('div', { class: 'progress-fill', style: `width:${pct}%` }));
-            item.appendChild(bar);
-            item.appendChild(el('div', {}, t('inv.progress_unit', { current: effectiveProgress, required: r.required_units || 0, pct })));
+            info.appendChild(bar);
+
+            const meta = el('div', { class: 'drop-item-meta' });
+            meta.appendChild(el('span', {}, t('inv.progress_unit', { current: effectiveProgress, required: r.required_units || 0, pct })));
 
             if (r.claimed) {
-                item.appendChild(el('div', { class: 'claimed-text' }, '✓ ' + t('inv.claimed')));
+                meta.appendChild(el('span', { class: 'claimed-text' }, '✓ ' + t('inv.claimed')));
             } else if (pct >= 100) {
                 const btn = el('button', { class: 'claim-btn' }, t('inv.claim'));
                 btn.onclick = async (e) => {
@@ -1333,8 +1344,12 @@ function renderInventory() {
                         }
                     } catch { btn.textContent = t('inv.claim'); btn.disabled = false; }
                 };
-                item.appendChild(btn);
+                meta.appendChild(btn);
             }
+
+            info.appendChild(meta);
+            body.appendChild(info);
+            item.appendChild(body);
             drops.appendChild(item);
         });
         card.appendChild(drops);
