@@ -51,6 +51,7 @@
   "inv.status.active": "进行中",
   "inv.status.upcoming": "即将开始",
   "inv.status.expired": "已过期",
+  "inv.status.finished": "已完成",
   "inv.ends": "结束: {time}",
   "inv.starts": "开始: {time}",
   "inv.progress_unit": "{current} / {required} 分钟 ({pct}%)",
