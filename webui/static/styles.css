@@ -86,14 +86,26 @@ header h1 {
     margin: 0;
     color: var(--accent-color);
     font-size: 24px;
+    line-height: 1.2;
 }
 .brand-home {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
     cursor: pointer;
     user-select: none;
     transition: opacity 0.15s ease;
 }
 .brand-home:hover {
     opacity: 0.8;
+}
+.brand-logo {
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
 }
 
 .header-controls {
