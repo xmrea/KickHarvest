@@ -340,7 +340,6 @@ async function followedOrderAction(action, slug = '', direction = '') {
         next = [];
     }
 
-    // Optimistic update
     state.followed_priority = next;
     renderFollowedSettings();
 
@@ -416,7 +415,6 @@ async function selectCampaignToMine(campaignId) {
     const prevQueue = [...(state.campaign_queue || [])];
     const prevExcluded = [...(state.excluded_campaigns || [])];
 
-    // Optimistic 0ms UI update
     if (campaignId) {
         state.campaign_queue = [campaignId, ...prevQueue.filter(q => q !== campaignId)];
         state.excluded_campaigns = prevExcluded.filter(x => x !== campaignId);
@@ -479,7 +477,6 @@ async function queueAction(action, campaignId = '', direction = '') {
         nextQueue = [];
     }
 
-    // Optimistic 0ms UI update
     state.campaign_queue = nextQueue;
     state.excluded_campaigns = nextExcluded;
     renderTargetFilter();
@@ -521,7 +518,6 @@ async function excludeCampaign(campaignId, exclude = true) {
     const prevExcluded = [...(state.excluded_campaigns || [])];
     const prevQueue = [...(state.campaign_queue || [])];
 
-    // Optimistic 0ms UI update
     if (exclude) {
         if (!prevExcluded.includes(campaignId)) state.excluded_campaigns = [...prevExcluded, campaignId];
         state.campaign_queue = prevQueue.filter(q => q !== campaignId);
@@ -904,11 +900,11 @@ const LOG_PATTERN_KEYS = [
     [/Found Team streamer: (\S+) \(live\) → (.+)/, 'log.found_team', ['user', 'camp']],
     [/No Team streamers live, falling back to random (.+) streamer/, 'log.fallback_random', ['cat']],
     [/Searching random (.+) streamer\.\.\./, 'log.searching_random', ['cat']],
+    [/Found followed streamer for (.+): (\S+)/, 'log.found_followed_camp', ['cat', 'user']],
     [/Farming: (\S+) \[([^\]]+)\]/, 'log.farming', ['user', 'mode']],
     [/Found livestream_id: (\d+)/, 'log.found_livestream', ['id']],
     [/Priority streamer (\S+) is live!/, 'log.priority_live', ['user']],
     [/No progress on (\S+) for (?:3|5) min, switching streamer\.\.\./, 'log.stall_switch', ['user']],
-    [/Found followed streamer for (.+): (\S+)/, 'log.found_followed_camp', ['cat', 'user']],
     [/(\S+) (.+), switching streamer\.\.\./, 'log.streamer_switch', ['user', 'reason']],
     [/Auto-claiming reward ([^.]+)\.\.\./, 'log.auto_claiming', ['id']],
     [/Auto-claiming daily challenge: (.+)\.\.\./, 'log.challenge_claiming', ['name']],
@@ -956,6 +952,13 @@ function renderLogs(logs) {
 }
 
 // ==================== Render: Progress & Active Campaigns ====================
+function isCampaignFinished(c) {
+    const rewards = c?.rewards || [];
+    if (!rewards.length) return false;
+    const units = c.progress_units || 0;
+    return rewards.every(r => r.claimed || (r.required_units > 0 && units >= r.required_units));
+}
+
 function renderProgress() {
     const excluded = new Set(state.excluded_campaigns || []);
     const currentCampaign = state.farmer?.campaign;
@@ -963,13 +966,17 @@ function renderProgress() {
     const headId = (state.campaign_queue || []).find(cid => !excluded.has(cid));
     if (headId) {
         const locked = state.campaigns[headId];
-        if (locked && locked.status === 'active') active = locked;
+        if (locked && locked.status === 'active' && !isCampaignFinished(locked)) active = locked;
     }
     if (!active && currentCampaign) {
-        active = Object.values(state.campaigns).find(c => !excluded.has(c.id) && c.name === currentCampaign && c.status === 'active');
+        active = Object.values(state.campaigns).find(
+            c => !excluded.has(c.id) && !isCampaignFinished(c) && c.name === currentCampaign && c.status === 'active'
+        );
     }
     if (!active) {
-        active = Object.values(state.campaigns).find(c => !excluded.has(c.id) && c.status === 'active');
+        active = Object.values(state.campaigns).find(
+            c => !excluded.has(c.id) && !isCampaignFinished(c) && c.status === 'active'
+        );
     }
 
     const noDrop = document.getElementById('no-drop-message');
@@ -1040,10 +1047,10 @@ function renderHomeCampaigns(activeId) {
 
     const queuedCamps = queue
         .map(cid => state.campaigns[cid])
-        .filter(c => c && c.status === 'active' && !excluded.has(c.id));
+        .filter(c => c && c.status === 'active' && !excluded.has(c.id) && !isCampaignFinished(c));
 
     const fallbackCamps = Object.values(state.campaigns).filter(
-        c => c.status === 'active' && !excluded.has(c.id) && !queue.includes(c.id)
+        c => c.status === 'active' && !excluded.has(c.id) && !isCampaignFinished(c) && !queue.includes(c.id)
     );
 
     const allToShow = [...queuedCamps, ...fallbackCamps];
@@ -1116,7 +1123,7 @@ function getFilters() {
 }
 
 function matchFilter(c, f) {
-    const finished = c.total_drops > 0 && c.claimed_drops === c.total_drops;
+    const finished = isCampaignFinished(c) || (c.total_drops > 0 && c.claimed_drops === c.total_drops);
     const anyOn = f.active || f.upcoming || f.expired || f.finished || f.games.length;
     if (!anyOn) return true;
     let statusOk = false;
@@ -1142,14 +1149,19 @@ function renderInventory() {
 
     filtered.forEach(camp => {
         const isExcluded = excludedSet.has(camp.id);
-        const card = el('div', { class: 'campaign-card' + (isExcluded ? ' excluded' : '') });
+        const isFinished = isCampaignFinished(camp);
+        const card = el('div', { class: 'campaign-card' + (isExcluded ? ' excluded' : '') + (isFinished ? ' finished' : '') });
 
         const header = el('div', { class: 'campaign-header' });
         const gameDiv = el('div', { class: 'campaign-game' });
         gameDiv.appendChild(el('span', { class: 'campaign-game-name' }, camp.category?.name || ''));
         const priorityLabel = camp.priority === 'specific' ? t('inv.priority.team') : t('inv.priority.general');
         gameDiv.appendChild(el('span', { class: 'campaign-badge priority' }, priorityLabel));
-        gameDiv.appendChild(el('span', { class: 'campaign-badge ' + (camp.status || '') }, t('inv.status.' + camp.status, {}, camp.status)));
+        if (isFinished && camp.status === 'active') {
+            gameDiv.appendChild(el('span', { class: 'campaign-badge finished' }, t('inv.status.finished')));
+        } else {
+            gameDiv.appendChild(el('span', { class: 'campaign-badge ' + (camp.status || '') }, t('inv.status.' + camp.status, {}, camp.status)));
+        }
         if (isExcluded) {
             gameDiv.appendChild(el('span', { class: 'campaign-badge excluded' }, t('inv.excluded_badge')));
         }
@@ -1157,7 +1169,7 @@ function renderInventory() {
 
         const nameRow = el('div', { class: 'campaign-name-row' });
         nameRow.appendChild(el('div', { class: 'campaign-name-link' }, camp.name));
-        if (camp.status === 'active' || camp.status === 'upcoming') {
+        if (!isFinished && (camp.status === 'active' || camp.status === 'upcoming')) {
             const btns = el('div', { class: 'camp-action-btns' });
             if (camp.status === 'active' && !isExcluded) {
                 const queue = state.campaign_queue || [];
@@ -1351,15 +1363,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
     }
 
-    // Followed Channels Priority controls in Settings
     document.getElementById('followed-refresh-btn')?.addEventListener('click', refreshFollowedAll);
     document.getElementById('followed-clear-btn')?.addEventListener('click', () => followedOrderAction('clear'));
     document.getElementById('followed-search-input')?.addEventListener('input', renderFollowedSettings);
 
-    // Live Followed Refresh button in Main -> Channels
     document.getElementById('btn-refresh-followed-live')?.addEventListener('click', () => fetchFollowedLive(true));
 
-    // Kick Cookies (write-only paste or file upload)
     const cookiesTextarea = document.getElementById('cookies-textarea');
     const cookiesFileInput = document.getElementById('cookies-file-input');
     const cookiesUploadBtn = document.getElementById('cookies-upload-btn');
@@ -1449,7 +1458,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    // Proxy input
     const proxyInput = document.getElementById('proxy-input');
     const proxySaveBtn = document.getElementById('proxy-save-btn');
     const proxyTestBtn = document.getElementById('proxy-test-btn');
