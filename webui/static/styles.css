@@ -668,6 +668,10 @@ header h1 {
     border-style: dashed;
 }
 
+.campaign-card.finished {
+    opacity: 0.55;
+}
+
 .campaign-header {
     padding: 15px;
     background: var(--bg-secondary);
@@ -732,6 +736,12 @@ header h1 {
     background: rgba(244, 67, 54, 0.15);
     color: #ff6b6b;
     border: 1px solid rgba(244, 67, 54, 0.35);
+}
+
+.campaign-badge.finished {
+    background: rgba(83, 255, 77, 0.15);
+    color: var(--success-color);
+    border: 1px solid rgba(83, 255, 77, 0.35);
 }
 
 .campaign-status {
