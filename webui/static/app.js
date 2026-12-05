@@ -24,6 +24,8 @@ const state = {
     lang: 'en',
     dark_mode: true,
     proxy: '',
+    auto_claim: true,
+    followed_only: false,
     campaigns: {},
     campaign_queue: [],
     excluded_campaigns: [],
@@ -178,21 +180,29 @@ async function fetchStatus() {
         const prevQueue = (state.campaign_queue || []).join(',');
         const prevExcluded = (state.excluded_campaigns || []).join(',');
         const prevFollowedPri = (state.followed_priority || []).join(',');
+        const prevFollowedOnly = Boolean(state.followed_only);
         const prevCamp = state.farmer?.campaign || '';
         const prevOverride = state.watch_override || '';
 
         state.farmer = d.farmer;
+        state.followed_only = Boolean(d.followed_only);
         state.campaign_queue = d.campaign_queue || [];
         state.excluded_campaigns = d.excluded_campaigns || [];
         state.followed_priority = d.followed_priority || [];
         state.watch_override = d.watch_override || null;
         state.watch_mode = d.watch_mode || null;
 
+        const followedOnlyEl = document.getElementById('followed-only');
+        if (followedOnlyEl && followedOnlyEl.checked !== state.followed_only) {
+            followedOnlyEl.checked = state.followed_only;
+        }
+
         renderTargetFilter();
         const queueChanged = prevQueue !== state.campaign_queue.join(',');
         const excludedChanged = prevExcluded !== state.excluded_campaigns.join(',');
+        const followedOnlyChanged = prevFollowedOnly !== state.followed_only;
         if (queueChanged || excludedChanged) renderInventory();
-        if (Object.keys(state.campaigns).length && (queueChanged || excludedChanged || prevCamp !== (state.farmer?.campaign || ''))) {
+        if (followedOnlyChanged || (Object.keys(state.campaigns).length && (queueChanged || excludedChanged || prevCamp !== (state.farmer?.campaign || '')))) {
             renderProgress();
         }
         if (prevFollowedPri !== state.followed_priority.join(',')) {
@@ -238,7 +248,16 @@ async function fetchStatus() {
 async function fetchCampaigns(force = false) {
     try {
         const r = await fetch('/api/campaigns');
-        if (!r.ok) return;
+        if (!r.ok) {
+            if (r.status === 401) {
+                state.campaigns = {};
+                state.lastCampaignsKey = '';
+                renderInventory();
+                renderProgress();
+                renderTargetFilter();
+            }
+            return;
+        }
         const d = await r.json();
         const key = JSON.stringify(d.campaigns || []);
         if (!force && key === state.lastCampaignsKey) return;
@@ -256,7 +275,14 @@ async function fetchCampaigns(force = false) {
 async function fetchProfile(force = false) {
     try {
         const r = await fetch('/api/profile');
-        if (!r.ok) return;
+        if (!r.ok) {
+            if (r.status === 401) {
+                state.profile = null;
+                state.lastProfileKey = '';
+                renderProfile();
+            }
+            return;
+        }
         const p = await r.json();
         const key = JSON.stringify(p);
         if (!force && key === state.lastProfileKey) return;
@@ -394,6 +420,14 @@ async function watchChannel(username, stop = false) {
 function renderTargetFilter() {
     const pill = document.getElementById('target-games-pill');
     if (!pill) return;
+    if (state.followed_only) {
+        const key = `${state.lang}|followed_only`;
+        if (key === state.lastFilterKey) return;
+        state.lastFilterKey = key;
+        pill.innerHTML = '';
+        pill.style.display = 'none';
+        return;
+    }
     const excluded = new Set(state.excluded_campaigns || []);
     const queue = (state.campaign_queue || []).filter(cid => !excluded.has(cid));
     const head = queue[0] ? state.campaigns[queue[0]] : null;
@@ -663,6 +697,7 @@ async function fetchSettings() {
         state.dark_mode = d.dark_mode !== false;
         state.proxy = d.proxy || '';
         state.auto_claim = d.auto_claim !== false;
+        state.followed_only = Boolean(d.followed_only);
         state.excluded_campaigns = Array.isArray(d.excluded_campaigns) ? d.excluded_campaigns : [];
         state.followed_priority = Array.isArray(d.followed_priority) ? d.followed_priority : [];
 
@@ -679,6 +714,8 @@ async function fetchSettings() {
         if (proxyInput) proxyInput.value = state.proxy;
         const autoClaimCheckbox = document.getElementById('auto-claim');
         if (autoClaimCheckbox) autoClaimCheckbox.checked = state.auto_claim;
+        const followedOnlyCheckbox = document.getElementById('followed-only');
+        if (followedOnlyCheckbox) followedOnlyCheckbox.checked = state.followed_only;
 
         await loadLanguage(state.lang);
         applyI18n();
@@ -701,6 +738,7 @@ async function saveSettings(partial) {
                 dark_mode: d.settings.dark_mode !== false,
                 proxy: d.settings.proxy || '',
                 auto_claim: d.settings.auto_claim !== false,
+                followed_only: Boolean(d.settings.followed_only),
             });
         }
         return r.ok;
@@ -880,6 +918,7 @@ const LOG_EXACT_KEYS = [
     ['Campaign queue completed — returning to Smart Priority.', 'log.queue_done'],
     ['All rewards completed! Nothing to farm.', 'log.all_completed'],
     ['All rewards completed and no live followed channels. Waiting...', 'log.all_completed_wait'],
+    ['Followed-only mode — no live followed channels. Waiting...', 'log.followed_only_idle'],
     ['No suitable streamers found. Retrying in 60s...', 'log.no_streamers'],
     ['Farmer stopped.', 'log.farmer_stopped'],
     ['Stop requested.', 'log.stop_requested'],
@@ -889,7 +928,6 @@ const LOG_EXACT_KEYS = [
     ['Campaign ended. Switching to next...', 'log.campaign_ended'],
     ['✓ Claimed reward successfully!', 'log.claim_ok'],
     ['✗ Claim failed', 'log.claim_fail'],
-    ['New campaign detected! Leaving manual watch to mine campaign...', 'log.override_new_campaign'],
     ['New campaign found! Switching to campaign farming...', 'log.fallback_new_campaign'],
     ['Manual watch stopped — returning to auto mode.', 'log.override_stopped'],
     ['Active campaign excluded — switching...', 'log.active_excluded'],
@@ -914,6 +952,7 @@ const LOG_PATTERN_KEYS = [
     [/✗ Reward (\S+)\.\.\. needs a linked (\S+) account — not retrying automatically/, 'log.claim_blocked', ['id', 'provider']],
     [/Manual watch selected: (\S+)/, 'log.override_selected', ['user']],
     [/Followed streamer (\S+) is offline, returning to auto mode\./, 'log.override_offline', ['user']],
+    [/Followed-only mode — watching followed channel: (\S+)/, 'log.followed_only_watching', ['user']],
     [/No active drops — watching followed channel: (\S+)/, 'log.fallback_watching', ['user']],
     [/Higher priority followed channel (\S+) is live! Switching\.\.\./, 'log.fallback_higher', ['user']],
     [/Iteration error: (.+), retrying in 60s\.\.\./, 'log.iter_error', ['err']],
@@ -960,6 +999,18 @@ function isCampaignFinished(c) {
 }
 
 function renderProgress() {
+    const noDrop = document.getElementById('no-drop-message');
+    const dropInfo = document.getElementById('drop-info');
+
+    if (state.followed_only) {
+        noDrop.textContent = t('main.progress.followed_only');
+        noDrop.style.display = 'block';
+        dropInfo.style.display = 'none';
+        renderHomeCampaigns(null);
+        return;
+    }
+
+    noDrop.textContent = t('main.progress.no_drop');
     const excluded = new Set(state.excluded_campaigns || []);
     const currentCampaign = state.farmer?.campaign;
     let active = null;
@@ -979,8 +1030,6 @@ function renderProgress() {
         );
     }
 
-    const noDrop = document.getElementById('no-drop-message');
-    const dropInfo = document.getElementById('drop-info');
     if (!active) {
         noDrop.style.display = 'block';
         dropInfo.style.display = 'none';
@@ -1295,10 +1344,16 @@ function renderInventory() {
 }
 
 function updateGameDropdown() {
-    const games = [...new Set(Object.values(state.campaigns).map(c => c.category?.name).filter(Boolean))].sort();
+    const allGames = [...new Set(Object.values(state.campaigns).map(c => c.category?.name).filter(Boolean))].sort();
+    const q = (document.getElementById('inventory-game-search')?.value || '').trim().toLowerCase();
+    const games = q ? allGames.filter(name => name.toLowerCase().includes(q)) : allGames;
     const dropdown = document.getElementById('game-dropdown-list');
     if (!dropdown) return;
     dropdown.innerHTML = '';
+    if (!games.length) {
+        dropdown.appendChild(el('div', { class: 'dropdown-item no-results' }, t('inv.no_match')));
+        return;
+    }
     games.forEach(name => {
         const isSelected = selectedGames.includes(name);
         const item = el('div', { class: 'dropdown-item' + (isSelected ? ' selected' : '') });
@@ -1360,6 +1415,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         autoClaimEl.onchange = async (e) => {
             state.auto_claim = e.target.checked;
             await saveSettings({ auto_claim: state.auto_claim });
+        };
+    }
+
+    const followedOnlyEl = document.getElementById('followed-only');
+    if (followedOnlyEl) {
+        followedOnlyEl.onchange = async (e) => {
+            state.followed_only = e.target.checked;
+            renderTargetFilter();
+            renderProgress();
+            await saveSettings({ followed_only: state.followed_only });
+            setTimeout(fetchStatus, 500);
         };
     }
 
@@ -1439,13 +1505,19 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (cookiesTextarea) cookiesTextarea.value = '';
                     state.followed_all = [];
                     state.followed_live = [];
+                    state.profile = null;
+                    state.lastProfileKey = '';
+                    state.campaigns = {};
+                    state.lastCampaignsKey = '';
                     renderChannels();
                     renderFollowedSettings();
+                    renderProfile();
+                    renderInventory();
+                    renderProgress();
+                    renderTargetFilter();
                     cookiesResult.textContent = t('set.cookies.cleared');
                     cookiesResult.className = 'verify-result success';
                     fetchStatus();
-                    fetchCampaigns(true);
-                    fetchProfile(true);
                 } else {
                     cookiesResult.textContent = t('set.cookies.err_save');
                     cookiesResult.className = 'verify-result error';
@@ -1531,17 +1603,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     ['filter-active', 'filter-upcoming', 'filter-expired', 'filter-finished'].forEach(id => {
         document.getElementById(id)?.addEventListener('change', renderInventory);
     });
+
+    const search = document.getElementById('inventory-game-search');
     document.getElementById('clear-filters-btn')?.addEventListener('click', () => {
         ['filter-active', 'filter-upcoming', 'filter-expired', 'filter-finished'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.checked = false;
         });
-        selectedGames = []; updateGameTags(); renderInventory();
+        if (search) search.value = '';
+        selectedGames = [];
+        updateGameTags();
+        renderInventory();
     });
 
-    const search = document.getElementById('inventory-game-search');
     if (search) {
-        search.addEventListener('focus', () => { document.getElementById('game-dropdown-list').style.display = 'block'; });
+        search.addEventListener('focus', () => {
+            updateGameDropdown();
+            document.getElementById('game-dropdown-list').style.display = 'block';
+        });
+        search.addEventListener('input', () => {
+            updateGameDropdown();
+            document.getElementById('game-dropdown-list').style.display = 'block';
+        });
         document.addEventListener('click', (e) => {
             if (!e.target.closest('.game-dropdown-container')) {
                 document.getElementById('game-dropdown-list').style.display = 'none';
