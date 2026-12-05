@@ -27,6 +27,7 @@ DEFAULT_SETTINGS = {
     "dark_mode": True,
     "proxy": "",
     "auto_claim": True,
+    "followed_only": False,
     "campaign_queue": [],
     "excluded_campaigns": [],
     "followed_priority": [],
@@ -292,6 +293,7 @@ def create_app():
             status = "STOPPED"
         return jsonify({
             "authenticated": _cookies_exist(),
+            "followed_only": config.get_followed_only(),
             "campaign_queue": config.get_campaign_queue(),
             "excluded_campaigns": config.get_excluded_campaigns(),
             "followed_priority": config.get_followed_priority(),
@@ -635,7 +637,8 @@ def create_app():
     def api_mine_campaign():
         data = request.get_json(force=True)
         cid = str(data.get("campaign_id") or "").strip()
-        if cid:
+        followed_only = config.get_followed_only()
+        if cid and not followed_only:
             farmer.clear_watch_override()
 
         result = {}
@@ -659,10 +662,11 @@ def create_app():
             return jsonify({"error": f"Failed to save settings: {e}"}), 500
         farmer._settings_cache = None
 
-        if farmer.is_running:
-            state.request_switch()
-        elif _cookies_exist():
-            run_async(farmer.run())
+        if not followed_only:
+            if farmer.is_running:
+                state.request_switch()
+            elif _cookies_exist():
+                run_async(farmer.run())
         return jsonify({"ok": True, "campaign_queue": result["queue"], "excluded_campaigns": result["excluded"]})
 
     @app.route("/api/queue", methods=["POST"])
@@ -709,7 +713,7 @@ def create_app():
             return jsonify({"error": f"Failed to save queue: {e}"}), 500
         farmer._settings_cache = None
 
-        if result["new_head"] != result["old_head"]:
+        if result["new_head"] != result["old_head"] and not config.get_followed_only():
             if result["new_head"]:
                 farmer.clear_watch_override()
             if farmer.is_running:
@@ -754,7 +758,7 @@ def create_app():
             ):
                 state.log("Active campaign excluded — switching...")
                 state.request_switch()
-        elif not exclude:
+        elif not exclude and not config.get_followed_only():
             if not farmer.is_running and _cookies_exist():
                 run_async(farmer.run())
             elif farmer.is_running and farmer.watch_mode == "followed_fallback":
@@ -914,10 +918,13 @@ def create_app():
         current = load_settings()
         prev_queue = list(current.get("campaign_queue") or [])
         prev_proxy = current.get("proxy", "")
+        prev_followed_only = bool(current.get("followed_only", False))
         updates = {}
         for key in DEFAULT_SETTINGS:
             if key in data:
                 updates[key] = data[key]
+        if "followed_only" in updates:
+            updates["followed_only"] = bool(updates["followed_only"])
         if "campaign_queue" in updates:
             updates["campaign_queue"] = [str(x).strip() for x in (updates["campaign_queue"] or []) if str(x).strip()]
         if "excluded_campaigns" in updates:
@@ -933,8 +940,13 @@ def create_app():
         farmer._settings_cache = None
         if merged.get("proxy", "") != prev_proxy:
             farmer.client.set_proxy(merged.get("proxy") or None)
-        if farmer.is_running and list(merged.get("campaign_queue") or []) != prev_queue:
-            state.request_switch()
+        followed_only_changed = bool(merged.get("followed_only", False)) != prev_followed_only
+        queue_changed = list(merged.get("campaign_queue") or []) != prev_queue
+        if farmer.is_running:
+            if followed_only_changed and farmer.watch_mode != "watch_override":
+                state.request_switch()
+            elif queue_changed and not bool(merged.get("followed_only", False)):
+                state.request_switch()
         return jsonify({"ok": True, "settings": merged})
 
     @app.route("/api/test_proxy", methods=["POST"])
