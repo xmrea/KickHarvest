@@ -541,7 +541,7 @@ header h1 {
 .filter-search {
     display: flex;
     gap: 10px;
-    align-items: flex-start;
+    align-items: flex-end;
 }
 
 .game-dropdown-container {
@@ -556,6 +556,10 @@ header h1 {
     gap: 6px;
     margin-bottom: 8px;
     min-height: 0;
+}
+
+.game-tags-display:empty {
+    display: none;
 }
 
 .game-tag {
@@ -603,12 +607,23 @@ header h1 {
 
 #inventory-game-search {
     width: 100%;
-    padding: 10px;
+    height: 40px;
+    padding: 0 12px;
     border: 1px solid var(--border-color);
     border-radius: 4px;
     background: var(--bg-secondary);
     color: var(--text-primary);
     font-size: 14px;
+}
+
+#clear-filters-btn {
+    height: 40px;
+    padding: 0 14px;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
 }
 
 .game-dropdown-list {
@@ -1247,6 +1262,14 @@ header h1 {
         flex-direction: column;
         align-items: flex-start;
     }
+
+    .proxy-row input[type="text"] {
+        flex: 1 1 100%;
+    }
+
+    .proxy-row .action-button {
+        flex: 1;
+    }
 }
 
 /* ==================== Smart Priority Additions ==================== */
@@ -1279,15 +1302,18 @@ header h1 {
 /* ==================== Proxy & Cookies ==================== */
 .proxy-row {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 10px;
     align-items: center;
 }
 
 .proxy-row input[type="text"] {
-    flex: 1;
+    flex: 1 1 220px;
+    min-width: 0;
+    height: 40px;
     margin-left: 0;
-    padding: 8px 12px;
+    padding: 0 12px;
     background: var(--bg-secondary);
     border: 1px solid var(--border-color);
     border-radius: 6px;
@@ -1299,6 +1325,14 @@ header h1 {
 .proxy-row input[type="text"]:focus {
     outline: none;
     border-color: var(--accent-border);
+}
+
+.proxy-row .action-button {
+    height: 40px;
+    padding: 0 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .setting-row {
@@ -1390,8 +1424,8 @@ header h1 {
 }
 
 .profile-badge-img {
-    width: 36px;
-    height: 36px;
+    width: 38px;
+    height: 38px;
     object-fit: contain;
     flex-shrink: 0;
 }
@@ -1412,7 +1446,7 @@ header h1 {
 .profile-username {
     color: var(--accent-color);
     font-weight: 700;
-    font-size: 16px;
+    font-size: 0.96rem;
 }
 
 .profile-level {
