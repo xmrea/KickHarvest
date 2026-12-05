@@ -65,6 +65,11 @@ def get_followed_priority():
     return _clean_id_list(load_runtime_settings().get("followed_priority"), lowercase=True)
 
 
+def get_followed_only():
+    """Return True when farmer should skip campaigns and only watch followed channels."""
+    return bool(load_runtime_settings().get("followed_only", False))
+
+
 def save_runtime_settings_fields(updates):
     """Merge updates into settings.json safely and atomically."""
     with _SETTINGS_LOCK:
